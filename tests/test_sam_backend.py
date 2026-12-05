@@ -70,3 +70,17 @@ def test_actual_model_handles_scale_with_later_correction(model, tmp_path):
     assert len(results) == len(sequence.frames)
     for index, mask, _ in results:
         assert frame_metrics(mask, sequence.masks[index])['iou'] > 0.65
+
+
+@pytest.mark.model
+def test_actual_model_recovers_after_pillar(model, tmp_path):
+    sequence = synthetic_sequence('occlusion')
+    frames_to_disk(sequence.frames, tmp_path)
+    prompt = TargetPrompt('one', 0, box=mask_box(sequence.masks[0]))
+    results = list(model.propagate(tmp_path, [prompt], sequence.frames[0].shape[:2]))
+    assert sorted(i for i, _, _ in results) == list(range(len(sequence.frames)))
+    # Native SAM re-acquisition is also valid; require the end result, not a hook call.
+    after = [(i, mask) for i, mask, _ in results if i > 48]
+    post_iou = float(np.mean([frame_metrics(mask, sequence.masks[i])['iou'] for i, mask in after]))
+    assert post_iou > .50, {'post_iou': post_iou, 'events': model.recovery_events}
+    assert np.mean([frame_metrics(mask, sequence.masks[i])['iou'] for i, mask in after[-10:]]) > .75

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Video removal</title>
+<style>
+:root{font-family:system-ui,-apple-system,sans-serif;color:#1f2933;background:#f5f6f8;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}main{max-width:1000px;margin:64px auto;padding:0 24px}
+h1{font-size:32px;letter-spacing:-1px;margin:0 0 10px}p{line-height:1.55;color:#536071}
+form{background:white;border:1px solid #dde2e8;border-radius:14px;padding:24px;margin:28px 0}
+label{display:block;font-weight:600;margin-bottom:10px}input{font:inherit}input[type=file]{display:block;width:100%;margin-bottom:8px}.example{background:none;color:#2459cf;padding:0;margin:0 0 24px;font-size:14px;text-decoration:underline;font-weight:400}
+input[type=text]{width:100%;padding:13px;border:1px solid #aeb8c4;border-radius:7px;margin-bottom:18px}
+button,.download{font:inherit;font-weight:600;border:0;border-radius:7px;padding:12px 18px;background:#2459cf;color:white;cursor:pointer;text-decoration:none;display:inline-block}
+button:disabled{opacity:.55;cursor:wait}input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #86afff;outline-offset:3px}
+.hint{font-size:14px;margin:0 0 18px}.status{margin:18px 0 0;min-height:24px}.error{color:#a02020}
+.previews{display:grid;grid-template-columns:1fr 1fr;gap:24px}h2{font-size:17px;margin:0 0 12px}video{display:block;width:100%;background:#131a24;border-radius:10px;max-height:440px}
+.placeholder{border:1px dashed #b8c3d1;border-radius:10px;min-height:170px;display:grid;place-content:center;text-align:center;padding:20px;color:#647084}
+.download{margin-top:16px;background:#e4ebfb;color:#204692;font-size:14px}[hidden]{display:none!important}
+@media(max-width:650px){main{margin:32px auto}.previews{grid-template-columns:1fr}form{padding:20px}}
+</style>
+</head>
+<body><main>
+<h1>Remove something from a video</h1>
+<p>Choose a video, describe one object, and preview the result.</p>
+<form id="form">
+<label for="video">Your video</label>
+<input id="video" name="video" type="file" accept="video/*" required>
+<button id="example" class="example" type="button">Try the example clip</button>
+<label for="text">What do you want to remove?</label>
+<input id="text" name="text" type="text" maxlength="300" placeholder="e.g. the woman wearing a white skirt" required>
+<p class="hint">Use a short clip (up to 300 frames) without scene cuts. The object should be visible at the start. Processing can take several minutes.</p>
+<button id="submit" type="submit">Remove object</button>
+<p id="status" class="status" role="status" aria-live="polite">Your video stays on this computer.</p>
+</form>
+<section class="previews" aria-label="Video previews">
+<div><h2>Original</h2><video id="original" controls playsinline hidden></video><div id="original-empty" class="placeholder">Choose a video to preview it here.</div></div>
+<div><h2>Result</h2><video id="result" controls playsinline hidden></video><div id="result-empty" class="placeholder">Your edited video will appear here.</div><a id="download" class="download" download="removed.mp4" hidden>Download video</a></div>
+</section>
+</main>
+<script>
+const form=document.querySelector('#form'),file=document.querySelector('#video'),text=document.querySelector('#text');
+const status=document.querySelector('#status'),button=document.querySelector('#submit');
+const original=document.querySelector('#original'),result=document.querySelector('#result'),download=document.querySelector('#download');
+const example=document.querySelector('#example');
+let originalUrl;
+function message(value,error=false){status.textContent=value;status.classList.toggle('error',error)}
+function clearResult(){result.pause();result.removeAttribute('src');result.load();result.hidden=true;download.hidden=true;document.querySelector('#result-empty').hidden=false}
+file.addEventListener('change',()=>{
+ clearResult();if(originalUrl)URL.revokeObjectURL(originalUrl);
+ const selected=file.files[0];original.hidden=!selected;document.querySelector('#original-empty').hidden=!!selected;document.querySelector('#original-empty').textContent='Choose a video to preview it here.';
+ if(selected){originalUrl=URL.createObjectURL(selected);original.src=originalUrl}
+ message('Your video stays on this computer.');
+});
+original.addEventListener('error',()=>{
+ original.hidden=true;const empty=document.querySelector('#original-empty');empty.hidden=false;
+ empty.textContent='This browser cannot preview the original format. You can still process it.';
+});
+text.addEventListener('input',clearResult);
+example.addEventListener('click',async()=>{
+ example.disabled=true;
+ try{
+  const response=await fetch('/example',{cache:'no-store'});if(!response.ok)throw new Error('Could not load the example.');
+  const transfer=new DataTransfer();transfer.items.add(new File([await response.blob()],'occlusion.mp4',{type:'video/mp4'}));
+  file.files=transfer.files;text.value='dog';file.dispatchEvent(new Event('change'));
+ }catch(error){message(error.message,true)}finally{example.disabled=false}
+});
+async function json(response){const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Could not process this request.');return data}
+form.addEventListener('submit',async event=>{
+ event.preventDefault();if(!text.value.trim()){message('Describe the object to remove.',true);text.focus();return}
+ if(file.files[0].size>256*1024*1024){message('Choose a video smaller than 256 MB.',true);return}
+ const data=new FormData(form);clearResult();file.disabled=text.disabled=button.disabled=example.disabled=true;button.textContent='Processing…';message('Uploading your video…');
+ try{
+  const job=await json(await fetch('/jobs',{method:'POST',body:data}));
+  while(true){
+   const state=await json(await fetch('/jobs/'+job.id));message(state.message);
+   if(state.status==='failed')throw new Error(state.message);
+   if(state.status==='complete'){
+    result.src='/jobs/'+job.id+'/output';result.hidden=false;document.querySelector('#result-empty').hidden=true;
+    download.href=result.src;download.hidden=false;break;
+   }
+   await new Promise(resolve=>setTimeout(resolve,1200));
+  }
+ }catch(error){message(error.message||'Something went wrong. Please try again.',true)}
+ finally{file.disabled=text.disabled=button.disabled=example.disabled=false;button.textContent='Remove object'}
+});
+</script></body></html>

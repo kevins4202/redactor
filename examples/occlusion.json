@@ -1,0 +1,9 @@
+{
+  "description": "Controlled photo composite, not natural occlusion footage. Static dog appearance moves behind a fixed pillar.",
+  "frames": 75,
+  "fps": 15,
+  "source": "dog.mp4, frame 0",
+  "source_sha256": "5d77709639e083647dadcf5e8924c20fb9527ad305e282581d8bcf377a259242",
+  "truth": "Exact masks of the pasted pixels, not hand annotations of natural video. First-frame dog silhouette was obtained using SAM. No later labels enter tracking.",
+  "motion": "left x = round(180 + 320 * min(1, frame/59)); original y; pillar x=310..460,y=120..320"
+}

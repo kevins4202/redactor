@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from .types import mask_box
+from .recovery import AppearanceRecovery
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +58,7 @@ class FrameStore:
 
 
 class VideoSegmenter:
-    def __init__(self, variant="base_plus", image_size=512, mps_half=True):
+    def __init__(self, variant="base_plus", image_size=512, mps_half=True, recover=True):
         config, filename, name = MODELS[variant]
         checkpoint = ROOT / "models" / filename
         try:
@@ -71,6 +72,9 @@ class VideoSegmenter:
             raise RuntimeError("Use the tested model runtime: python -m pip install -r requirements-lock.txt")
         self.torch = torch
         self.mps_half = mps_half
+        self.recover = recover
+        self.recovery_events = []
+        self.tracking_log = []
         self.device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
         self.predictor = build_sam2_video_predictor(
             config, str(checkpoint), device=self.device,
@@ -82,10 +86,13 @@ class VideoSegmenter:
                 "++model.sam_mask_decoder_extra_args.dynamic_multimask_stability_thresh=0.98",
             ],
         )
+        # Corrections to already tracked frames must remain conditioning frames.
+        self.predictor.add_all_frames_to_correct_as_cond = True
         with checkpoint.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
         self.metadata = {"name": name, "config": config,
                          "checkpoint_sha256": checksum, "source_revision": SAM_REVISION,
+                         "recovery": "appearance search after two missing/unreliable masks" if recover else None,
                          "device": self.device, "image_size": image_size, "precision": "float16" if self.device == "mps" and mps_half else "bfloat16" if self.device == "cuda" else "float32", "torch": torch.__version__}
 
     def context(self):
@@ -96,8 +103,12 @@ class VideoSegmenter:
         return nullcontext()
 
     def propagate(self, frame_dir, prompts, shape, cancelled=None):
-        """Yield each frame once, with all corrections available before propagation."""
+        """Yield each frame once; recover a lost target before reconstructing its frame."""
         state = None
+        self.recovery_events = []
+        self.tracking_log = []
+        if not prompts:
+            raise ValueError("Supply at least one target prompt")
         with self.torch.inference_mode(), self.context():
             try:
                 check_cancelled(cancelled)
@@ -111,29 +122,76 @@ class VideoSegmenter:
                 for prompt in prompts:
                     check_cancelled(cancelled)
                     box = prompt_box(prompt, shape)
-                    self.predictor.add_new_points_or_box(state, prompt.frame_index, 1,
-                                                         box=box)
+                    self.predictor.add_new_points_or_box(state, prompt.frame_index, 1, box=box)
                 start = min(prompt.frame_index for prompt in prompts)
+                prompt_frames = {prompt.frame_index for prompt in prompts}
                 for reverse in ([False, True] if start > 0 else [False]):
-                    iterator = self.predictor.propagate_in_video(state, start_frame_idx=start, reverse=reverse)
-                    try:
-                        for index, ids, logits in iterator:
-                            check_cancelled(cancelled)
-                            if reverse and index == start:
-                                continue
-                            scores = logits[ids.index(1), 0].float().cpu().numpy()
-                            if not np.isfinite(scores).all():
-                                raise RuntimeError("The tracking model returned invalid values; no final video was published")
-                            mask = (scores > 0).astype(np.uint8) * 255
-                            outer = np.count_nonzero(scores > -1)
-                            stability = np.count_nonzero(scores > 1) / max(1, outer)
-                            yield index, mask, float(stability)
-                    finally:
-                        iterator.close()
+                    yield from self._propagate_direction(state, images, start, reverse, prompt_frames, cancelled)
             finally:
                 if state is not None:
                     self.predictor.reset_state(state)
                     state.clear()
+
+    def _mask(self, ids, logits):
+        scores = logits[ids.index(1), 0].float().cpu().numpy()
+        if not np.isfinite(scores).all():
+            raise RuntimeError("The tracking model returned invalid values; no final video was published")
+        mask = (scores > 0).astype(np.uint8) * 255
+        stability = np.count_nonzero(scores > 1) / max(1, np.count_nonzero(scores > -1))
+        return mask, float(stability)
+
+    def _propagate_direction(self, state, images, start, reverse, prompt_frames, cancelled):
+        reference = None
+        missing = 0
+        iterator = self.predictor.propagate_in_video(state, start_frame_idx=start, reverse=reverse)
+        try:
+            while True:
+                try:
+                    index, ids, logits = next(iterator)
+                except StopIteration:
+                    break
+                check_cancelled(cancelled)
+                mask, stability = self._mask(ids, logits)
+                reliable = bool(mask.any()) and stability >= .5
+                frame = None
+                if self.recover:
+                    frame = cv2.imread(str(images.paths[index]))
+                    if frame is None:
+                        raise RuntimeError("Could not read a recovery frame")
+                    if reliable and (reference is None or index in prompt_frames):
+                        reference = AppearanceRecovery(frame, mask)
+                    missing = 0 if reliable else missing+1
+                recovered = False
+                if self.recover and reference is not None and missing >= 2:
+                    candidate, score = reference.search(frame)
+                    if candidate is not None:
+                        # Close the old generator before editing SAM's inference state.
+                        iterator.close()
+                        self.predictor.add_new_mask(state, index, 1, candidate > 0)
+                        iterator = self.predictor.propagate_in_video(state, start_frame_idx=index, reverse=reverse)
+                        corrected_index, ids, logits = next(iterator)
+                        if corrected_index != index:
+                            raise RuntimeError("SAM returned the wrong recovery frame")
+                        mask, stability = self._mask(ids, logits)
+                        overlap = np.count_nonzero((mask > 0) & (candidate > 0)) / max(1, np.count_nonzero(mask))
+                        recovered = bool(mask.any()) and stability >= .5 and overlap >= .5
+                        if not recovered:
+                            raise RuntimeError('Recovery could not confirm the target; no final video was published')
+                        if recovered:
+                            missing = 0
+                            self.recovery_events.append({'frame': index, 'reverse': reverse,
+                                                         'match_score': float(score)})
+                            print('recovered target at frame', index, flush=True)
+                if reference is not None and mask.any() and stability >= .5:
+                    reference.area = np.count_nonzero(mask)
+                if reverse and index == start:
+                    continue
+                self.tracking_log.append({'frame': index, 'state': 'recovered' if recovered else
+                                          'tracking' if mask.any() and stability >= .5 else 'missing',
+                                          'mask_pixels': int(np.count_nonzero(mask)), 'stability': stability})
+                yield index, mask, stability
+        finally:
+            iterator.close()
 
     def close(self):
         del self.predictor

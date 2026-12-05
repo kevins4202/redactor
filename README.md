@@ -4,6 +4,26 @@ Describe an object. Grounding DINO selects it, SAM 2 tracks its mask, and our
 OpenCV pipeline reconstructs the background from other frames. Unrecoverable
 pixels use spatial inpainting. No generative video model is used.
 
+## Simple interface
+
+```sh
+source .venv/bin/activate
+python app.py
+```
+
+Open **http://127.0.0.1:8766**. Upload a video (or try the controlled occlusion example), describe the object, and click
+**Remove object**. The page shows progress, then previews the result with a download
+link. Processing stays local and uses the same pipeline as the command line.
+Use one short shot (up to 300 frames) with the target visible at the start.
+Recovery runs automatically when the target is lost: a conservative appearance search
+re-prompts SAM and continues tracking. No extra controls are needed. Recovery events
+and per-frame tracking states are recorded in the output JSON.
+Only one video processes at a time. Uploads and outputs stay in `output/studio`.
+Keep the server running until processing finishes; sessions reset on restart.
+
+The original selection/review UI remains on `main` (`video-redactor/app.py`,
+port 8765). This branch has the simple removal interface above.
+
 ## Run
 
 Run commands from this project folder. Python 3.11-3.13 and FFmpeg are required.
@@ -72,7 +92,7 @@ output/     current demos and benchmark videos (ignored)
 models/     downloaded model source and weights (ignored)
 ```
 
-The old browser app, classical trackers, duplicate reports, and promotional-video
+The old multi-option browser app, classical trackers, duplicate reports, and promotional-video
 project have been removed from this branch. Their tracked versions remain in Git
 history. Completed demos are under `output/demos/`; current benchmark videos are under
 `output/benchmarks/`. Older generated runs and intermediates have been deleted.
@@ -100,3 +120,24 @@ The original reconstruction benchmark explicitly retains 17 sources for historic
 comparability. `python scripts/benchmark_runtime.py` measures the new settings;
 it additionally requires the official Tiny checkpoint at
 `models/sam2.1_hiera_tiny.pt`. Neither command changes the normal model.
+
+## Occlusion recovery validation
+
+`python scripts/benchmark_recovery.py` runs a paired Base+ comparison on the
+90-frame pillar clip, with identical frames and initial box. It records tracking
+IoU and uncovered target pixels after the removal pipeline's 3-pixel expansion.
+The first matched run improved mean IoU from 0.455 to 0.741; see
+[the integration results](results/recovery-integration.json). These are controlled
+fixture results, separate from the earlier Tiny tracking benchmark.
+
+The example link uses a controlled dog-photo composite moving behind a pillar,
+not natural occlusion footage; its construction and exact masks are in
+`examples/occlusion.json` and `examples/occlusion-truth.npz`. The GUI was verified
+through selection, processing, playable preview, and download. SAM did not need
+re-detection on that example. The natural dog clip still loses the target during
+a large pose change; no improvement on that failure is claimed.
+
+The frozen appearance search rejects weak and ambiguous candidates. It still
+needs enough of the original appearance to reappear, does not repair confident
+wrong-person tracking, and is not a general identity model. Recovery is applied
+before masks are used for reconstruction; missed frames can still expose the target.

@@ -62,6 +62,7 @@ def main():
     assets.mkdir(parents=True, exist_ok=True)
     selection_info = {'source': 'cached masks', 'path': str(args.masks)}
     model_info = None
+    recovery_events, tracking_log = [], []
     stage = time.perf_counter()
     if args.masks:
         paths = sorted(args.masks.glob('*.png'))
@@ -106,6 +107,8 @@ def main():
                         raise OSError('Failed to prepare inference frame')
                 for i, mask, stability in model.propagate(directory, [TargetPrompt('target', 0, box=tuple(box))], (height, width)):
                     masks[i] = mask
+                recovery_events = model.recovery_events.copy()
+                tracking_log = sorted(model.tracking_log, key=lambda row: row["frame"])
         finally:
             model.close()
         timings['tracking_and_frame_preparation_seconds'] = time.perf_counter()-stage
@@ -140,7 +143,8 @@ def main():
     timings['reconstruction_seconds'] = reconstruction_seconds
     timings['render_and_encode_seconds'] = time.perf_counter()-stage-reconstruction_seconds
     report = {'input': str(args.input), 'input_sha256': hashlib.sha256(args.input.read_bytes()).hexdigest(),
-              'selection': selection_info, 'tracking_model': model_info, 'frames': len(frames), 'fps': fps,
+              'selection': selection_info, 'tracking_model': model_info,
+              'recovery_events': recovery_events, 'tracking_log': tracking_log, 'frames': len(frames), 'fps': fps,
               'working_resolution': [width, height], 'source_resolution': original_shape[::-1],
               'mask_expansion_pixels': 3, 'maximum_source_candidates': 8, 'opencv_threads': opencv_threads, 'opencv_parallelism': parallelism, 'timings': timings, 'minimum_source_support': 2,
               'method': 'ORB + RANSAC homography; masked temporal median; Telea fallback; hard composite inside expanded mask',
