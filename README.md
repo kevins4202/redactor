@@ -13,7 +13,9 @@ python app.py
 
 Open **http://127.0.0.1:8766**. Upload a video (or try the controlled occlusion example), describe the object, and click
 **Remove object**. The page shows progress, then previews the result with a download
-link. Processing stays local and uses the same pipeline as the command line.
+link. If the browser cannot play the original codec, the app automatically makes
+a temporary H.264 preview. Removal still uses the untouched original video.
+Processing stays local and uses the same pipeline as the command line.
 Use one short shot (up to 300 frames) with the target visible at the start.
 Recovery runs automatically when the target is lost: a conservative appearance search
 re-prompts SAM and continues tracking. No extra controls are needed. Recovery events

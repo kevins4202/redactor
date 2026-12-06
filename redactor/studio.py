@@ -7,15 +7,51 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_UPLOAD = 256 * 1024 * 1024
+
+
+async def save_upload(video, destination):
+    size = 0
+    try:
+        with destination.open('wb') as output:
+            while chunk := await video.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    raise HTTPException(413, 'Choose a video smaller than 256 MB.')
+                output.write(chunk)
+        if not size:
+            raise HTTPException(400, 'Choose a video first.')
+    finally:
+        await video.close()
+
+
+def convert_preview(source, output):
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        raise HTTPException(503, 'FFmpeg is needed to prepare a video preview.')
+    command = [ffmpeg, '-v', 'error', '-nostdin', '-y', '-i', str(source),
+               '-map', '0:v:0', '-map', '0:a?',
+               '-vf', "scale=w='trunc(min(640,iw)/2)*2':h=-2",
+               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+               '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'aac',
+               '-movflags', '+faststart', str(output)]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired as error:
+        raise HTTPException(400, 'Preview preparation took too long. Try a shorter clip.') from error
+    if result.returncode or not output.is_file():
+        raise HTTPException(400, 'Could not preview this file. Choose a readable video.')
 
 
 class RemovalJobs:
@@ -76,7 +112,7 @@ class RemovalJobs:
         self.executor.shutdown(wait=True, cancel_futures=True)
 
 
-def create_app(storage=None):
+def create_app(storage=None, example_video=None):
     jobs = RemovalJobs(storage or ROOT / 'output/studio')
 
     @asynccontextmanager
@@ -102,7 +138,21 @@ def create_app(storage=None):
 
     @app.get('/example')
     def example():
-        return FileResponse(ROOT / 'examples/occlusion.mp4', media_type='video/mp4', headers={'Cache-Control': 'no-store'})
+        return FileResponse(example_video or ROOT / 'examples/occlusion.mp4', media_type='video/mp4', headers={'Cache-Control': 'no-store'})
+
+    @app.post('/preview')
+    async def preview(video: UploadFile = File(...)):
+        # A disposable copy for the browser; removal still receives the original upload.
+        directory = Path(tempfile.mkdtemp(prefix='.preview-', dir=jobs.storage))
+        try:
+            await save_upload(video, directory / 'input')
+            await run_in_threadpool(convert_preview, directory / 'input', directory / 'preview.mp4')
+            return FileResponse(directory / 'preview.mp4', media_type='video/mp4',
+                                headers={'Cache-Control': 'no-store'},
+                                background=BackgroundTask(shutil.rmtree, directory, ignore_errors=True))
+        except BaseException:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
 
     @app.post('/jobs', status_code=202)
     async def start(video: UploadFile = File(...), text: str = Form(...)):
@@ -117,15 +167,7 @@ def create_app(storage=None):
         directory = jobs.storage / job_id
         try:
             directory.mkdir()
-            size = 0
-            with (directory / 'input').open('wb') as output:
-                while chunk := await video.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise HTTPException(413, 'Choose a video smaller than 256 MB.')
-                    output.write(chunk)
-            if not size:
-                raise HTTPException(400, 'Choose a video first.')
+            await save_upload(video, directory / 'input')
             jobs.jobs[job_id] = {'status': 'processing', 'message': 'Starting…'}
             jobs.executor.submit(jobs.run, job_id, text)
         except Exception:

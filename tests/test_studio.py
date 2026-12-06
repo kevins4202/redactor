@@ -85,3 +85,44 @@ def test_validation_and_local_request_boundary(client, monkeypatch):
     assert browser.post('/jobs', data={'text': 'dog'}, files={'video': ('v.mp4', b'1234')}).status_code == 413
     assert not list(storage.iterdir())
     assert browser.post('/jobs', headers={'Origin': 'https://unrelated.example'}, data={'text': 'dog'}, files={'video': ('v.mp4', b'x')}).status_code == 403
+
+
+def test_legacy_dog_codec_is_converted_for_browser_preview(client, tmp_path):
+    import hashlib
+    import shutil
+    import subprocess
+    if not shutil.which('ffmpeg'):
+        pytest.skip('FFmpeg required')
+    browser, storage = client
+    source = Path(__file__).resolve().parents[1] / 'examples/dog.mp4'
+    payload = source.read_bytes()
+    before = hashlib.sha256(payload).hexdigest()
+    response = browser.post('/preview', files={'video': ('dog.mp4', payload, 'video/mp4')})
+    assert response.status_code == 200 and response.headers['content-type'] == 'video/mp4'
+    assert not list(storage.iterdir()), 'Disposable previews must be cleaned after streaming'
+    preview = tmp_path / 'preview.mp4'
+    preview.write_bytes(response.content)
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                            '-show_entries', 'stream=codec_name,pix_fmt,nb_frames',
+                            '-of', 'json', str(preview)], capture_output=True, text=True, check=True)
+    video = json.loads(probe.stdout)['streams'][0]
+    assert video['codec_name'] == 'h264' and video['pix_fmt'] == 'yuv420p'
+    assert int(video['nb_frames']) == 37
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+
+
+def test_bad_preview_upload_is_rejected_and_cleaned(client, monkeypatch):
+    browser, storage = client
+    monkeypatch.setattr(studio, 'MAX_UPLOAD', 3)
+    assert browser.post('/preview', files={'video': ('v.mp4', b'1234')}).status_code == 413
+    assert browser.post('/preview', files={'video': ('v.mp4', b'')}).status_code == 400
+    assert not list(storage.iterdir())
+
+
+def test_preview_decoder_failure_is_cleaned(client):
+    import shutil
+    if not shutil.which('ffmpeg'):
+        pytest.skip('FFmpeg required')
+    browser, storage = client
+    assert browser.post('/preview', files={'video': ('v.mp4', b'not a video')}).status_code == 400
+    assert not list(storage.iterdir())

@@ -42,18 +42,33 @@ const form=document.querySelector('#form'),file=document.querySelector('#video')
 const status=document.querySelector('#status'),button=document.querySelector('#submit');
 const original=document.querySelector('#original'),result=document.querySelector('#result'),download=document.querySelector('#download');
 const example=document.querySelector('#example');
-let originalUrl;
+let originalUrl, previewController;
+let selectionVersion=0, previewAttempted=false;
 function message(value,error=false){status.textContent=value;status.classList.toggle('error',error)}
 function clearResult(){result.pause();result.removeAttribute('src');result.load();result.hidden=true;download.hidden=true;document.querySelector('#result-empty').hidden=false}
 file.addEventListener('change',()=>{
- clearResult();if(originalUrl)URL.revokeObjectURL(originalUrl);
+ clearResult();selectionVersion++;previewAttempted=false;previewController?.abort();if(originalUrl)URL.revokeObjectURL(originalUrl);
  const selected=file.files[0];original.hidden=!selected;document.querySelector('#original-empty').hidden=!!selected;document.querySelector('#original-empty').textContent='Choose a video to preview it here.';
  if(selected){originalUrl=URL.createObjectURL(selected);original.src=originalUrl}
  message('Your video stays on this computer.');
 });
-original.addEventListener('error',()=>{
- original.hidden=true;const empty=document.querySelector('#original-empty');empty.hidden=false;
- empty.textContent='This browser cannot preview the original format. You can still process it.';
+original.addEventListener('error',async()=>{
+ const selected=file.files[0];if(!selected)return;
+ const empty=document.querySelector('#original-empty');original.hidden=true;empty.hidden=false;
+ if(previewAttempted){empty.textContent='Could not play the preview. You can still process the video.';return}
+ previewAttempted=true;const version=selectionVersion;
+ previewController=new AbortController();empty.textContent='Preparing a playable preview…';
+ try{
+  const data=new FormData();data.append('video',selected);
+  const response=await fetch('/preview',{method:'POST',body:data,signal:previewController.signal});
+  if(!response.ok){const error=await response.json();throw new Error(error.detail||'Could not prepare the preview.')}
+  const blob=await response.blob();if(version!==selectionVersion)return;
+  if(originalUrl)URL.revokeObjectURL(originalUrl);
+  originalUrl=URL.createObjectURL(blob);original.src=originalUrl;original.load();original.hidden=false;empty.hidden=true;
+ }catch(error){
+  if(version!==selectionVersion||error.name==='AbortError')return;
+  empty.textContent=error.message+' You can still try processing the video.';
+ }
 });
 text.addEventListener('input',clearResult);
 example.addEventListener('click',async()=>{
