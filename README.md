@@ -1,138 +1,144 @@
-# Redactor
+# Text-guided video object removal
 
-Select an object once, propagate its mask through a video, and export a redacted
-copy. The CPU backend uses GrabCut, RANSAC similarity transforms, periodic
-segmentation, appearance monitoring, and multiscale re-detection. The original
-translation-only tracker remains available for comparison.
+Describe an object. Grounding DINO selects it, SAM 2 tracks its mask, and our
+OpenCV pipeline reconstructs the background from other frames. Unrecoverable
+pixels use spatial inpainting. No generative video model is used.
 
-The research prototype includes a [final report](docs/final-report.md),
-[measured results](docs/results.md), and a [12-second demo](videos/redactor-demo/redactor-demo.mp4).
-On the evaluated DAVIS subset, SAM 2 reaches 0.835 mean IoU and 2.21% mean
-visible-pixel leakage. This is not a guarantee of leak-free redaction.
-
-![Local review studio](docs/images/studio-desktop.jpg)
-
-## Run
-
-Use Python 3.11 (tested) or newer. For the local browser interface:
+## Simple interface
 
 ```sh
-python -m pip install -r requirements-lock.txt
+source .venv/bin/activate
 python app.py
 ```
 
-Open **http://127.0.0.1:8765**. Draw a freehand outline or rectangle, add targets,
-seek to a later frame to correct a selection, and export. The app shows processing
-progress, plays the result, and links flagged frames back to the selection view.
-All processing stays on this machine. Uploaded videos and exports are saved in
-`output/studio`; app sessions are in memory, so restart the app only after an
-export finishes. Existing files remain on disk after restarting.
+Open **http://127.0.0.1:8766**. Upload a video (or try the controlled occlusion example), describe the object, and click
+**Remove object**. The page shows progress, then previews the result with a download
+link. Processing stays local and uses the same pipeline as the command line.
+Use one short shot (up to 300 frames) with the target visible at the start.
+Recovery runs automatically when the target is lost: a conservative appearance search
+re-prompts SAM and continues tracking. No extra controls are needed. Recovery events
+and per-frame tracking states are recorded in the output JSON.
+Only one video processes at a time. Uploads and outputs stay in `output/studio`.
+Keep the server running until processing finishes; sessions reset on restart.
 
-Use **Preview mask** to inspect segmentation before processing the clip. Green
-shows the selected backend's initial mask; the faint edge shows the configured
-extra coverage. Preview works for selections on the displayed frame and for
-automatic detections. It is a fresh segmentation of that frame, not a replay of
-earlier tracking memory. Changing the frame, prompt, backend, or margin clears
-the old preview. Preview and export share the model worker and cannot overlap.
+This checkout launches the simple removal interface above. The original selection/review
+UI is preserved in Git history at commit `4f60002`. The historical
+[midterm report](docs/latex/midterm_report.pdf) and its sources remain under `docs/latex/`.
 
-For the command line:
+## Run
 
-```bash
-python -m pip install -r requirements.txt
-python redact.py data/crosswalk-short.mp4
-```
-
-Draw a freehand outline slightly outside the object. Press Enter to preview,
-Enter to accept, R to redraw, or Escape to cancel. The default output is
-`output/crosswalk-short-redacted.mp4`. Each export also saves its prompts and a
-frame-by-frame review log. FFmpeg preserves input audio and produces H.264 MP4;
-use `--no-audio` to permit a video-only export without FFmpeg.
+Run commands from this project folder. Python 3.11-3.13 and FFmpeg are required.
 
 ```sh
-python redact.py clip.mp4 --box 100 80 220 300 --style solid
-python redact.py clip.mp4 --prompts selections.json --mask-dir output/masks
-python redact.py clip.mp4 --backend baseline --on-failure predict
-python redact.py data/crosswalk-short.mp4 --backend sam2 --prompts examples/crosswalk.json
-python redact.py clip.mp4 --backend sam2 --text "the woman in a white skirt"
-python redact.py clip.mp4 --detect faces plates
-python redact.py clip.mp4 --detect faces --detector haar
-python redact.py clip.mp4 --backend learned --box 100 80 220 300 --style solid --margin 8
+source .venv/bin/activate
+python -m pip install -e ".[test]"
+python scripts/remove_object.py examples/crosswalk.mp4 \
+  --text "woman wearing a white skirt" -o output/example.mp4
 ```
 
-Boxes are exclusive `[x1, y1, x2, y2]` coordinates in the original video. Repeat
-`--box` for multiple targets. A JSON prompt file can add targets or correct an
-existing target at any frame:
-
-```json
-{"version": 1, "prompts": [
-  {"id": "person", "frame": 0, "box": [100, 80, 220, 300]},
-  {"id": "person", "frame": 60, "box": [160, 90, 260, 290]},
-  {"id": "person", "frame": 100, "action": "end"},
-  {"id": "second", "frame": 40, "polygon": [[10, 20], [80, 20], [80, 150], [10, 150]]}
-]}
-```
-
-Masks can also be supplied as a `"mask": "relative/path.png"` entry. Existing
-outputs are protected unless `--overwrite` is supplied. Input and output must
-always be different files.
-
-CLI mask prompts save PNG sidecars next to their JSON; keep those files together
-when moving a replay. Browser selections download as self-contained geometry.
-
-Use an `"action": "end"` prompt, or **End this target here** in the browser, when
-review confirms that the target has left. This stops redacting that instance
-from the specified frame onward. A later selection can introduce it again.
-
-SAM 2 and Grounding DINO require the optional [model setup](docs/models.md).
-Grounding DINO accepts descriptions or the face/license-plate presets; the Haar
-face option works with the base dependencies. Detection runs on every frame by
-default, assigns separate instance IDs, and picks up later arrivals. Increase
-`--detect-every` for speed at the cost of potentially missing new targets between
-detection frames. Detector failures and identity ambiguity still need review.
-
-## Review and limitations
-
-Uncertain or lost tracking produces a solid covered frame by default, recorded
-in the review log. Use `--on-failure stop` to abort and add a corrective prompt.
-`--on-failure predict` exports uncertain predicted locations for research and
-can expose the target. Covered frames are a request for review, not evidence
-that tracking worked. Undetected errors remain possible with all policies.
-
-Classical appearance recovery is limited by pose changes, similar-looking
-objects, and partial occlusion. A Gaussian blur is not a guarantee of anonymity;
-use `--style solid` when identifying detail must be completely covered, and
-review the entire output before sharing.
-
-**Extra coverage** in the studio, or `--margin N` in the CLI, expands coverage
-by N source pixels on each side. The default remains 4 (the proposal's 9×9
-dilation). Wider margins cover more surrounding detail and can reduce boundary
-leaks, but cannot fix a lost or undetected target. Reports record the margin.
-
-The optional `learned` backend replaces classical recovery with frozen ResNet-18
-features. It is experimental: our paired real-video evaluation found worse
-average DAVIS tracking than the classical recovery method. SAM 2 remains the
-recommended real-footage backend. See the [proposal follow-up](docs/proposal-followup.md)
-for the learned-recovery comparison, crowded-frame prompt ablation, and coverage
-trade-off measurements. A [midterm report](docs/latex/midterm_report.pdf) is also
-available; it is not a record of a course submission.
-
-## Evaluation
-
-See [evaluation notes](docs/evaluation.md) for metrics, reconstructed synthetic
-fixtures, and the DAVIS reader. The original proposal is [581proposal.pdf](581proposal.pdf).
+For a fresh machine, first create the environment and install the tracking model:
 
 ```sh
-python scripts/evaluate.py --output results/comparison.json
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-lock.txt
+python -m pip install --no-deps -e .
+python scripts/setup_models.py
 ```
 
-## Test
+The text detector downloads its pinned weights on first use. CUDA or the Mac GPU
+is selected automatically for SAM; local processing can be slow. Footage stays on
+the machine running the program.
 
-```bash
-python -m pytest -q
+Inspect `output/example-assets/selection.jpg` to check that the correct object was
+selected. That folder contains the selection record and one compressed mask file.
+Normal runs generate only the final reconstruction; comparisons belong in the benchmark.
+`output/example.mp4` is the final reconstruction; `output/example.json` records
+settings and observation support. Add `--overwrite` to replace existing outputs.
+
+For an easier example:
+
+```sh
+python scripts/remove_object.py examples/dog.mp4 --text dog -o output/dog.mp4
 ```
 
-Set `REDACTOR_MODEL_TESTS=1` to include the installed SAM 2 integration test.
-`python scripts/check_models.py` also checks three known Grounding DINO examples
-after downloading the crosswalk and DAVIS assets described in the evaluation
-guide. The pinned base/UI/test environment is `requirements-lock.txt`; optional
-model versions used for the reported results are in `results/environment.json`.
+Instead of text, use `--box x1 y1 x2 y2` in original source coordinates. `--masks`
+reuses original-resolution masks for controlled reconstruction comparisons.
+
+## Results and tests
+
+[Open the completed demos](results/demo.html) · [Read the measured results](results/README.md)
+
+```sh
+python scripts/benchmark_removal.py
+python -m pytest -p no:capture -q
+REDACTOR_MODEL_TESTS=1 python -m pytest -p no:capture -q
+```
+
+The first test command skips the three optional actual-model tests. The benchmark
+compares spatial filling, unaligned temporal reconstruction, and aligned temporal
+reconstruction with identical masks. It evaluates background reconstruction,
+not the proposal's tracking IoU/leakage tests.
+
+## Files
+
+```text
+redactor/   selection, tracking, reconstruction, video I/O
+scripts/    run removal, reconstruction/runtime benchmarks, model setup
+tests/     focused reconstruction and model tests
+examples/   crosswalk and dog clips, existing annotations
+results/    current measurements, report, demo page
+reference/  proposal and supplied past-project examples
+output/     current demos and benchmark videos (ignored)
+models/     downloaded model source and weights (ignored)
+```
+
+The old multi-option browser app, classical trackers, duplicate reports, and promotional-video
+project have been removed from this branch. Their tracked versions remain in Git
+history. Completed demos are under `output/demos/`; current benchmark videos are under
+`output/benchmarks/`. Older generated runs and intermediates have been deleted.
+
+This is a short-clip prototype: one target visible in the first frame, one shot,
+at most 300 frames, and output capped at 640 pixels wide. Text uses the highest
+scoring first-frame candidate and can be wrong. Reconstruction uses background
+alignment and a masked temporal median; moving bystanders, parallax, seams,
+shadows, and never-visible background remain limitations. Temporal source
+optimization and separate seam blending are not implemented.
+
+## Runtime settings
+
+Normal processing uses at most eight reconstruction sources and CPU parallelism.
+On macOS OpenCV uses GCD's automatic pool; its reported thread count is not a
+fixed cap. On other builds the request is capped at four threads.
+SAM runs at 512 internal pixels, using float16 autocast on Metal and bfloat16
+on CUDA. Output remains capped at 640 pixels wide. Text weights load from the
+local cache first. Startup and model inference can still be slow on a laptop.
+
+SAM Tiny was tested but rejected as the default because it removed nearby people
+in the crosswalk. Base+ remains the normal model. See [runtime measurements](results/runtime.md).
+
+The original reconstruction benchmark explicitly retains 17 sources for historical
+comparability. `python scripts/benchmark_runtime.py` measures the new settings;
+it additionally requires the official Tiny checkpoint at
+`models/sam2.1_hiera_tiny.pt`. Neither command changes the normal model.
+
+## Occlusion recovery validation
+
+`python scripts/benchmark_recovery.py` runs a paired Base+ comparison on the
+90-frame pillar clip, with identical frames and initial box. It records tracking
+IoU and uncovered target pixels after the removal pipeline's 3-pixel expansion.
+The first matched run improved mean IoU from 0.455 to 0.741; see
+[the integration results](results/recovery-integration.json). These are controlled
+fixture results, separate from the earlier Tiny tracking benchmark.
+
+The example link uses a controlled dog-photo composite moving behind a pillar,
+not natural occlusion footage; its construction and exact masks are in
+`examples/occlusion.json` and `examples/occlusion-truth.npz`. The GUI was verified
+through selection, processing, playable preview, and download. SAM did not need
+re-detection on that example. The natural dog clip still loses the target during
+a large pose change; no improvement on that failure is claimed.
+
+The frozen appearance search rejects weak and ambiguous candidates. It still
+needs enough of the original appearance to reappear, does not repair confident
+wrong-person tracking, and is not a general identity model. Recovery is applied
+before masks are used for reconstruction; missed frames can still expose the target.

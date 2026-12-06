@@ -1,134 +1,201 @@
-"""Optional SAM 2.1 segmentation and video propagation through its public API."""
+"""SAM 2.1 Base+ tracking, with Tiny retained for matched evaluation."""
 
 from contextlib import nullcontext
 import hashlib
+import shutil
+import tempfile
+from collections import OrderedDict
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from .tracking import scene_difference
-from .types import TrackResult, mask_box
+from .types import mask_box
+from .recovery import AppearanceRecovery
 
 
-DEFAULT_CONFIG = "configs/sam2.1/sam2.1_hiera_t.yaml"
-DEFAULT_CHECKPOINT = "models/sam2.1_hiera_tiny.pt"
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = {
+    "tiny": ("configs/sam2.1/sam2.1_hiera_t.yaml", "sam2.1_hiera_tiny.pt", "SAM 2.1 Tiny"),
+    "base_plus": ("configs/sam2.1/sam2.1_hiera_b+.yaml", "sam2.1_hiera_base_plus.pt", "SAM 2.1 Base+"),
+}
+SAM_REVISION = "2b90b9f5ceec907a1c18123530e92e794ad901a4"
 
 
-def prompt_geometry(prompt, shape):
+def prompt_box(prompt, shape):
     selection = prompt.selection(shape)
-    box = np.asarray(prompt.box if prompt.box is not None else mask_box(selection), np.float32)
-    if prompt.mask is None:
-        return box, None, None
-    distance = cv2.distanceTransform(selection, cv2.DIST_L2, 5)
-    _, maximum, _, location = cv2.minMaxLoc(distance)
-    if maximum <= 0:
-        raise ValueError("Prompt mask is empty")
-    points, labels = [location], [1]
-    x1, y1, x2, y2 = box.astype(int)
-    # Negative points in the coarse mask's holes help separate nearby people.
-    for y in np.linspace(y1 + 1, y2 - 2, 5).astype(int):
-        for x in np.linspace(x1 + 1, x2 - 2, 5).astype(int):
-            if 0 <= y < shape[0] and 0 <= x < shape[1] and selection[y, x] == 0:
-                points.append((x, y))
-                labels.append(0)
-    return box, np.asarray(points, np.float32), np.asarray(labels, np.int32)
+    return np.asarray(prompt.box if prompt.box is not None else mask_box(selection), np.float32)
 
 
-class Sam2Session:
-    def __init__(self, frame_dir, checkpoint=DEFAULT_CHECKPOINT, config=DEFAULT_CONFIG, device="auto"):
+def check_cancelled(cancelled):
+    if cancelled and cancelled():
+        raise RuntimeError("Processing cancelled")
+
+
+class FrameStore:
+    """Keep at most two normalized frames resident instead of the entire clip."""
+
+    def __init__(self, directory, image_size):
+        import torch
+        self.paths = sorted(Path(directory).glob('*.jpg'))
+        self.image_size = image_size
+        self.mean = torch.tensor([.485, .456, .406], dtype=torch.float32)[:, None, None]
+        self.std = torch.tensor([.229, .224, .225], dtype=torch.float32)[:, None, None]
+        self.cache = OrderedDict()
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, index):
+        from sam2.utils.misc import _load_img_as_tensor
+        if index not in self.cache:
+            image, _, _ = _load_img_as_tensor(str(self.paths[index]), self.image_size)
+            self.cache[index] = (image.float() - self.mean) / self.std
+            if len(self.cache) > 2:
+                self.cache.popitem(last=False)
+        self.cache.move_to_end(index)
+        return self.cache[index]
+
+
+class VideoSegmenter:
+    def __init__(self, variant="base_plus", image_size=512, mps_half=True, recover=True):
+        config, filename, name = MODELS[variant]
+        checkpoint = ROOT / "models" / filename
         try:
             import torch
             from sam2.build_sam import build_sam2_video_predictor
         except ImportError as error:
-            raise RuntimeError("SAM 2 is not installed. Follow docs/models.md to install the optional backend.") from error
-        if not Path(checkpoint).is_file():
-            raise ValueError(f"SAM 2 checkpoint not found: {checkpoint}. Run python scripts/setup_models.py.")
+            raise RuntimeError("Install the tracking model with python scripts/setup_models.py first.") from error
+        if not checkpoint.is_file():
+            raise RuntimeError("Model weights are missing. Run python scripts/setup_models.py first.")
+        if torch.__version__.split("+")[0] != "2.7.1":
+            raise RuntimeError("Use the tested model runtime: python -m pip install -r requirements-lock.txt")
         self.torch = torch
-        self.device = "cuda" if device == "auto" and torch.cuda.is_available() else "cpu" if device == "auto" else device
-        if self.device == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("CUDA was requested but is unavailable")
-        self.predictor = build_sam2_video_predictor(config, str(checkpoint), device=self.device,
-                                                   apply_postprocessing=False)
-        with Path(checkpoint).open("rb") as stream:
+        self.mps_half = mps_half
+        self.recover = recover
+        self.recovery_events = []
+        self.tracking_log = []
+        self.device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        self.predictor = build_sam2_video_predictor(
+            config, str(checkpoint), device=self.device,
+            apply_postprocessing=False,
+            hydra_overrides_extra=[
+                f"++model.image_size={image_size}",
+                "++model.sam_mask_decoder_extra_args.dynamic_multimask_via_stability=true",
+                "++model.sam_mask_decoder_extra_args.dynamic_multimask_stability_delta=0.05",
+                "++model.sam_mask_decoder_extra_args.dynamic_multimask_stability_thresh=0.98",
+            ],
+        )
+        # Corrections to already tracked frames must remain conditioning frames.
+        self.predictor.add_all_frames_to_correct_as_cond = True
+        with checkpoint.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-        self.metadata = {"checkpoint": str(checkpoint), "checkpoint_sha256": checksum,
-                         "config": config, "device": self.device, "torch": torch.__version__,
-                         "gpu": torch.cuda.get_device_name() if self.device == "cuda" else None,
-                         "postprocessing": False, "frame_input": "quality-100 JPEG"}
-        self.context = lambda: torch.autocast("cuda", dtype=torch.bfloat16) if self.device == "cuda" else nullcontext()
-        with torch.inference_mode(), self.context():
-            self.state = self.predictor.init_state(str(frame_dir), offload_video_to_cpu=True,
-                                                   offload_state_to_cpu=True)
-        self.iterator = None
-        self.last_index = -1
-        self.previous = None
-        self.review_ids = set()
-        self.trackers = {}  # Last results, also used by detector association.
+        self.metadata = {"name": name, "config": config,
+                         "checkpoint_sha256": checksum, "source_revision": SAM_REVISION,
+                         "recovery": "appearance search after two missing/unreliable masks" if recover else None,
+                         "device": self.device, "image_size": image_size, "precision": "float16" if self.device == "mps" and mps_half else "bfloat16" if self.device == "cuda" else "float32", "torch": torch.__version__}
 
-    def step(self, frame, prompts=()):
-        index = self.last_index + 1
-        if self.previous is not None and scene_difference(self.previous, frame) > 0.60:
-            self.review_ids.update(self.trackers)
-        self.previous = frame.copy()
+    def context(self):
+        if self.device == "cuda":
+            return self.torch.autocast("cuda", dtype=self.torch.bfloat16)
+        if self.device == "mps" and self.mps_half:
+            return self.torch.autocast("mps", dtype=self.torch.float16)
+        return nullcontext()
+
+    def propagate(self, frame_dir, prompts, shape, cancelled=None):
+        """Yield each frame once; recover a lost target before reconstructing its frame."""
+        state = None
+        self.recovery_events = []
+        self.tracking_log = []
+        if not prompts:
+            raise ValueError("Supply at least one target prompt")
         with self.torch.inference_mode(), self.context():
-            if prompts:
-                if self.iterator is not None:
-                    self.iterator.close()
-                    self.iterator = None
+            try:
+                check_cancelled(cancelled)
+                images = FrameStore(frame_dir, self.predictor.image_size)
+                with tempfile.TemporaryDirectory(prefix='redactor-initialize-') as directory:
+                    shutil.copyfile(images.paths[0], Path(directory) / '000000.jpg')
+                    state = self.predictor.init_state(directory, offload_video_to_cpu=True,
+                                                       offload_state_to_cpu=True)
+                state['images'] = images
+                state['num_frames'] = len(images)
                 for prompt in prompts:
-                    if prompt.frame_index != index:
-                        raise ValueError("SAM 2 prompts must be applied on their specified frame")
-                    if prompt.action == "end":
-                        self.predictor.remove_object(self.state, prompt.instance_id, strict=True, need_output=False)
-                        self.trackers.pop(prompt.instance_id, None)
-                        self.review_ids.discard(prompt.instance_id)
-                        continue
-                    box, points, labels = prompt_geometry(prompt, frame.shape[:2])
-                    self.predictor.add_new_points_or_box(self.state, index, prompt.instance_id,
-                                                         box=box, points=points, labels=labels)
-                    self.review_ids.discard(prompt.instance_id)
-            self.last_index = index
-            if not self.state["obj_ids"]:
-                return []
-            if self.iterator is None:
-                self.iterator = self.predictor.propagate_in_video(self.state, start_frame_idx=index)
-            out_index, ids, logits = next(self.iterator)
-            if out_index != index:
-                raise RuntimeError(f"SAM 2 frame mismatch: expected {index}, received {out_index}")
-            masks = (logits > 0).to("cpu").numpy()[:, 0]
-            results = []
-            for offset, instance_id in enumerate(ids):
-                mask = masks[offset]
-                if np.any(mask):
-                    positive = logits[offset, 0][logits[offset, 0] > 0]
-                    confidence = float(positive.sigmoid().mean().item())
-                else:
-                    confidence = 0.0
-                uncertain = not np.any(mask) or confidence < 0.75 or instance_id in self.review_ids
-                reason = "scene cut requires a new prompt" if instance_id in self.review_ids else "no confident visible mask" if uncertain else ""
-                result = TrackResult(instance_id, mask.astype(np.uint8) * 255, confidence,
-                                     "uncertain" if uncertain else "tracking", reason)
-                results.append(result)
-                self.trackers[instance_id] = result
-            return results
+                    check_cancelled(cancelled)
+                    box = prompt_box(prompt, shape)
+                    self.predictor.add_new_points_or_box(state, prompt.frame_index, 1, box=box)
+                start = min(prompt.frame_index for prompt in prompts)
+                prompt_frames = {prompt.frame_index for prompt in prompts}
+                for reverse in ([False, True] if start > 0 else [False]):
+                    yield from self._propagate_direction(state, images, start, reverse, prompt_frames, cancelled)
+            finally:
+                if state is not None:
+                    self.predictor.reset_state(state)
+                    state.clear()
+
+    def _mask(self, ids, logits):
+        scores = logits[ids.index(1), 0].float().cpu().numpy()
+        if not np.isfinite(scores).all():
+            raise RuntimeError("The tracking model returned invalid values; no final video was published")
+        mask = (scores > 0).astype(np.uint8) * 255
+        stability = np.count_nonzero(scores > 1) / max(1, np.count_nonzero(scores > -1))
+        return mask, float(stability)
+
+    def _propagate_direction(self, state, images, start, reverse, prompt_frames, cancelled):
+        reference = None
+        missing = 0
+        iterator = self.predictor.propagate_in_video(state, start_frame_idx=start, reverse=reverse)
+        try:
+            while True:
+                try:
+                    index, ids, logits = next(iterator)
+                except StopIteration:
+                    break
+                check_cancelled(cancelled)
+                mask, stability = self._mask(ids, logits)
+                reliable = bool(mask.any()) and stability >= .5
+                frame = None
+                if self.recover:
+                    frame = cv2.imread(str(images.paths[index]))
+                    if frame is None:
+                        raise RuntimeError("Could not read a recovery frame")
+                    if reliable and (reference is None or index in prompt_frames):
+                        reference = AppearanceRecovery(frame, mask)
+                    missing = 0 if reliable else missing+1
+                recovered = False
+                if self.recover and reference is not None and missing >= 2:
+                    candidate, score = reference.search(frame)
+                    if candidate is not None:
+                        # Close the old generator before editing SAM's inference state.
+                        iterator.close()
+                        self.predictor.add_new_mask(state, index, 1, candidate > 0)
+                        iterator = self.predictor.propagate_in_video(state, start_frame_idx=index, reverse=reverse)
+                        corrected_index, ids, logits = next(iterator)
+                        if corrected_index != index:
+                            raise RuntimeError("SAM returned the wrong recovery frame")
+                        mask, stability = self._mask(ids, logits)
+                        overlap = np.count_nonzero((mask > 0) & (candidate > 0)) / max(1, np.count_nonzero(mask))
+                        recovered = bool(mask.any()) and stability >= .5 and overlap >= .5
+                        if not recovered:
+                            raise RuntimeError('Recovery could not confirm the target; no final video was published')
+                        if recovered:
+                            missing = 0
+                            self.recovery_events.append({'frame': index, 'reverse': reverse,
+                                                         'match_score': float(score)})
+                            print('recovered target at frame', index, flush=True)
+                if reference is not None and mask.any() and stability >= .5:
+                    reference.area = np.count_nonzero(mask)
+                if reverse and index == start:
+                    continue
+                self.tracking_log.append({'frame': index, 'state': 'recovered' if recovered else
+                                          'tracking' if mask.any() and stability >= .5 else 'missing',
+                                          'mask_pixels': int(np.count_nonzero(mask)), 'stability': stability})
+                yield index, mask, stability
+        finally:
+            iterator.close()
 
     def close(self):
-        if self.iterator is not None:
-            self.iterator.close()
-        self.predictor.reset_state(self.state)
-        self.state.clear()
-        self.trackers.clear()
         del self.predictor
         if self.device == "cuda":
             self.torch.cuda.empty_cache()
-
-
-def extract_frames(input_path, destination):
-    from .video import VideoReader
-    destination = Path(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    with VideoReader(input_path) as reader:
-        for index, frame in reader:
-            if not cv2.imwrite(str(destination / f"{index:06d}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 100]):
-                raise OSError(f"Could not prepare SAM 2 frame {index}")
+        elif self.device == "mps":
+            self.torch.mps.empty_cache()

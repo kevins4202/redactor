@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / 'docs/latex/data'
 OUT = ROOT / 'docs/latex/figures'
 OUT.mkdir(parents=True, exist_ok=True)
 plt.rcParams.update({'font.size': 11, 'axes.spines.top': False,
@@ -17,7 +18,7 @@ methods = ['lasso', 'classical', 'sam2']
 labels = ['Original', 'Our classical\ntracker', 'SAM 2']
 fig, axes = plt.subplots(2, 3, figsize=(10.2, 5.5), layout='constrained')
 for col, (dataset,title) in enumerate([('synthetic','Test scenes'),('davis','DAVIS videos'),('crosswalk','Crosswalk')]):
-    report = json.loads((ROOT/f'results/final-{dataset}.json').read_text())
+    report = json.loads((DATA/f'final-{dataset}.json').read_text())
     assert report['complete']
     groups = [[r for r in report['runs'] if r['method']==m] for m in methods]
     for row,key in enumerate(['mean_iou','mean_leak_rate']):
@@ -32,7 +33,7 @@ for col, (dataset,title) in enumerate([('synthetic','Test scenes'),('davis','DAV
         if col==0: ax.set_ylabel('Mask overlap (IoU)\nHigher is better' if row==0 else 'Target pixels left uncovered (%)\nLower is better')
 fig.savefig(OUT/'results.pdf',bbox_inches='tight');fig.savefig(OUT/'results.png',dpi=180,bbox_inches='tight');plt.close(fig)
 
-report=json.loads((ROOT/'results/coverage-davis.json').read_text())
+report=json.loads((DATA/'coverage-davis.json').read_text())
 fig,axes=plt.subplots(1,2,figsize=(9.8,2.7),layout='constrained')
 for ax,key,title,color in zip(axes,['mean_leak_rate','mean_excess_frame_fraction'],['Target left uncovered','Extra background covered'],['#b34d43','#267563']):
     vals=[100*st.mean(r['coverage_sweep'][str(2*m+1)][key] for r in report['runs']) for m in [4,8,16,32]]
@@ -44,7 +45,7 @@ for ax,key,title,color in zip(axes,['mean_leak_rate','mean_excess_frame_fraction
 fig.savefig(OUT/'margin.pdf',bbox_inches='tight');fig.savefig(OUT/'margin.png',dpi=180,bbox_inches='tight');plt.close(fig)
 print('Wrote result and margin charts from saved JSON.')
 
-report=json.loads((ROOT/'results/final-synthetic.json').read_text())
+report=json.loads((DATA/'final-synthetic.json').read_text())
 names=['box','lasso','gate','affine','classical','sam2']
 rows=['Rectangle selection','Freehand selection','Motion reliability check','Resize and update mask','Search for lost target','Pretrained video segmentation']
 scenarios=['translation','scale','occlusion','cut']
@@ -59,7 +60,7 @@ ax.set_title('Mask overlap at 5-pixel prompt slack (higher is better)',pad=14)
 fig.savefig(OUT/'iterations.pdf',bbox_inches='tight');plt.close(fig)
 
 fig,axes=plt.subplots(1,2,figsize=(9.5,3.1),layout='constrained')
-report=json.loads((ROOT/'results/recovery-davis.json').read_text())
+report=json.loads((DATA/'recovery-davis.json').read_text())
 for ax,key,title in zip(axes,['mean_iou','mean_leak_rate'],['Mask overlap (higher is better)','Uncovered target (lower is better)']):
     v=[st.mean(r[key] for r in report['runs'] if r['method']==m)*(100 if key=='mean_leak_rate' else 1) for m in ['classical','learned']]
     ax.bar([0,1],v,color=['#d18a39','#7d719c'],width=.5)
