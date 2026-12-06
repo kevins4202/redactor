@@ -2,6 +2,8 @@
 \usepackage[margin=0.7in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{graphicx}
+\usepackage{float}
+\usepackage[section]{placeins}
 \usepackage{booktabs}
 \usepackage{tabularx}
 \usepackage{enumitem}
@@ -10,7 +12,7 @@
 \usepackage{xcolor}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,fit,calc}
-\usepackage[colorlinks=true,urlcolor=blue,linkcolor=black,citecolor=black]{hyperref}
+\usepackage[colorlinks=true,urlcolor=blue,linkcolor=blue,citecolor=black]{hyperref}
 
 \titleformat{\section}{\normalfont\large\bfseries}{\thesection.}{0.4em}{}
 \titlespacing*{\section}{0pt}{7pt}{3pt}
@@ -35,34 +37,23 @@ Kevin Song & AJ Boyle & Dhruv Gupta \\
 \end{tabular}
 \end{center}
 
-\textbf{Summary.} Redactor lets you pick an object once, by outlining it, drawing a box, or typing
-a description, and then keeps it hidden for the rest of the video. At the proposal, our classical
-tracker (GrabCut plus optical flow) broke as soon as the target shrank, went behind something, or
-the shot cut. Since then we've done four more iterations. We fixed scale with a similarity-transform
-tracker and added appearance-based recovery. Then we switched to SAM~2 for real footage, and
-when SAM~2 couldn't find a target again after a long occlusion, we put our recovery back inside it.
-On our DAVIS subset, the share of the target left uncovered dropped from 54\% with the original
-tracker to 2.2\% with SAM~2. Most recently we tried removing the target outright and filling in
-the background from other frames of the shot. On a real crosswalk clip that cut reconstruction
-error by 60\% compared with single-frame inpainting. It still isn't perfect, so the workflow ends
-with a person reviewing the video.
+\textbf{Summary.} Redactor lets a user select an object once and keep it hidden through a video.
+Since the proposal, we improved classical tracking, integrated pretrained video segmentation,
+added appearance-based recovery, and built a text-guided object removal option. We compare these
+changes using the same saved clips and labels. The workflow ends with human review because
+occlusions and crowded scenes can still cause missed targets.
 
 \section{Goals and audience}
 
-We're building this for people who post footage of public places, like journalists, researchers,
-and anyone filming a street or an event who needs to hide a bystander, a face, or a license plate.
-Right now that means keyframing a blur by hand, shot by shot. We want a tool where you say once
-what to hide and it stays hidden for the rest of the clip. Our priorities haven't changed since the
-proposal. The worst failure is a leak, where the object shows up even for a single frame. After
-that, we want the mask to stay tight, since blurring half the frame ruins the video too. We now
-measure both, as the share of the target left uncovered and the extra frame area covered.
+We are building this for people who share footage of public places and need to hide a bystander,
+face, or license plate. The goal is to reduce frame-by-frame editing while keeping the selected
+target hidden. We measure both missed target pixels and unnecessary coverage of the scene.
 
 \section{Pipeline}
 
-We kept the design from the proposal. Everything goes through one shared data type, the target
-prompt, which is a rough region on some frame plus an instance id. The stages before the prompt
-decide what to hide, and the stages after it figure out where that thing is in each frame and hide
-it (Figure~\ref{fig:pipeline}). Most of what was planned in the proposal is now built.
+The pipeline separates selection, segmentation, tracking, and editing. Each selection method
+produces a target prompt: a region on one frame and an object ID. Keeping these stages separate
+lets us compare tracking methods without changing the rest of the application.
 
 \begin{figure}[h]
 \centering
@@ -129,84 +120,26 @@ from Iterations~3 and 4.
 also remove the object and fill the hole from other frames of the shot.
 \end{enumerate}
 
-\textbf{Why this design.} We wanted to be able to swap out one stage and measure it on its own,
-and that works because the benchmark reads the mask between stages 3 and 4. It's how we compared
-the classical tracker and SAM~2 without changing anything else. We wrote the selection tools, the
-classical tracker, recovery and cut detection, multi-target support, corrections, coverage
-margins, background reconstruction, the review and export app, and the benchmark. SAM~2 and
-Grounding DINO are pretrained models we integrated, and we didn't train either one.
+We wrote the selection tools, classical tracker, recovery and cut detection, corrections,
+coverage margins, background reconstruction, review app, and benchmarks. SAM~2 and Grounding DINO
+are pretrained models we integrated; we did not train either one.
 
 \input{iterations.tex}
 
-\section{Progress against the proposal}
-
-\begin{table}[h]
-\centering\small
-\begin{tabularx}{\linewidth}{@{}p{.27\linewidth}p{.15\linewidth}X@{}}
-\toprule
-Proposal plan item & Status & What happened \\
-\midrule
-1. Real-video evaluation & Done & DAVIS 2017 subset (8 videos, 12 objects) and 6 labeled crosswalk frames. \\
-2. Scale-aware propagation & Done & Iteration 2. Shrinking-clip IoU went from 0.456 to 0.906. \\
-3. Occlusion recovery & Done, twice & Classical in Iteration 2, then inside SAM~2 in Iteration 4. Occlusion leak went from 48.9\% to 5.9\%. \\
-4. Scene cuts & Done & Histogram cut checks trigger re-detection or review. Cut IoU went from 0.456 to 0.911. \\
-5. SAM 2 & Done & Iteration 3. Best method on real video by a wide margin. \\
-6. Detector and text prompts & Integrated & Grounding DINO works in the app, but we don't have recall numbers yet. \\
-Lasso open question & Answered & Outlines do help in crowds, 0.620 to 0.806 IoU on the crosswalk (Section~\ref{sec:selection}). \\
-Not planned, object removal & First version & Iteration 5. Text-prompted removal with aligned background reconstruction. \\
-\bottomrule
-\end{tabularx}
-\caption{Where each item from the proposal's plan ended up.}
-\label{tab:progress}
-\end{table}
-
-\begin{figure}[h]
-\centering
-\includegraphics[width=0.88\linewidth]{figures/results.pdf}
-\caption{Original tracker vs.\ Iteration 2 vs.\ Iteration 3 on all three test sets. Iteration 4
-matches Iteration 3 exactly on DAVIS and the crosswalk, since recovery never triggered there. IoU
-is measured before dilation and uncovered pixels after the standard $9{\times}9$ dilation. Frames
-where the safety policy covered the whole frame are left out.}
-\label{fig:results}
-\end{figure}
-
-The biggest lesson so far is that our classical changes fixed the synthetic clips but didn't carry
-over to real video (Figure~\ref{fig:results}). DAVIS IoU only moved from 0.298 to 0.310. SAM~2 got
-to 0.835, but it had its own blind spot with long occlusions, and our classical recovery code ended
-up being exactly what fixed it.
-
-\textbf{What margins can't fix.} Figure~\ref{fig:margin} uses the same saved SAM~2 masks on DAVIS
-with bigger safety margins. A 16-pixel margin brings the average uncovered area down to 0.74\%,
-but the worst frame still leaves 25.15\% of the target uncovered. That frame is from
-\texttt{bmx-trees}, where SAM~2 is confidently tracking only part of the rider, and no margin fixes
-a mask in the wrong place. SAM~2 also didn't raise any warnings on the crosswalk even though we
-measured misses there, so its confidence alone can't tell us which frames need review.
-
-\begin{figure}[h]
-\centering
-\includegraphics[width=\linewidth]{figures/margin.pdf}
-\caption{Same SAM 2 masks on DAVIS with only the margin changed. The left plot shows the share of
-the target left uncovered, and the right plot shows the share of the whole frame covered beyond the
-target.}
-\label{fig:margin}
-\end{figure}
-
+\clearpage
 \section{Plan for the rest of the semester}
 
+Our next steps focus on the failures the current tests exposed.
+
 \begin{enumerate}
-\item \textbf{Denser real labels.} We'll label every crosswalk frame instead of six, and have a
-second person check the labels. Then we can measure the worst miss and the longest uncovered
-streak.
-\item \textbf{Warning reliability.} We'll compare review warnings with actual misses on held-out
-clips and count both missed and unnecessary warnings.
-\item \textbf{Real occlusions.} Iteration~4 has only been tested on one synthetic occlusion. We'll
-try real clips with repeated exits, reappearances, and lookalikes, and count wrong-person matches.
-\item \textbf{Prompt evaluation.} We'll score text, face, and plate prompts on labeled frames by
-detection recall at a fixed threshold.
-\item \textbf{Removal quality.} We'll pick source frames more consistently over time and mask out
-other moving people, to cut down on ghosting and flicker.
-\item \textbf{Removal with recovery.} We'll run removal on top of Iteration~4's tracker and test it
-on occluded targets, counting frames where the removed person pops back in.
+\item \textbf{Test tracking on harder real clips.} Label every crosswalk frame and have a second
+person check the labels. Add real occlusions, reappearances, and lookalikes. Measure the worst
+miss, longest uncovered streak, and wrong-person matches.
+\item \textbf{Check selection and warnings.} Measure how often text, face, and plate prompts find
+the target. Compare review warnings with actual misses, including failures that raise no warning.
+\item \textbf{Make removal more stable.} Choose source frames consistently and exclude other
+moving people to reduce flicker and ghosts. Then combine removal with occlusion recovery and
+count frames where the removed target reappears.
 \end{enumerate}
 
 \section{Timeline, milestones, and member duties}
@@ -233,19 +166,13 @@ not planned  & Object removal (Iteration 5) & Kevin & First version done \\
 \end{tabular}
 \end{center}
 
-A lot of the implementation came together earlier than we planned in the proposal. That gave us
-time for the real-video evaluation, the failure analysis that led to Iteration~4, and the removal
-work in Iteration~5, which wasn't in the original plan at all.
+\textbf{Duties.} Kevin leads propagation, recovery, and removal. AJ leads selection,
+segmentation, and SAM~2 integration. Dhruv leads evaluation, benchmarks, and the review app.
+We share implementation and debugging, often through Live Share. Next, Dhruv will lead dense
+labels and the warning study, AJ will lead prompt evaluation and real occlusion clips, and Kevin
+will lead removal with recovery.
 
-\textbf{Duties.} We split the work about evenly between the three of us. Most of it happened in
-shared VS Code Live Share sessions, so the commit history doesn't really show who wrote what. We
-each still had a main area from the proposal. Kevin led propagation, recovery, and the object
-removal work. AJ led target selection, segmentation, and SAM~2, including the SAM~2 occlusion
-recovery. Dhruv led the evaluation data, metrics, and benchmarks, along with the review app. All
-three of us worked on experiments, debugging, and the reports. For the rest of the semester we're
-keeping the same areas, so Dhruv will take the full labels and warning study, AJ will take prompt
-evaluation and real occlusion clips, and Kevin will take removal with recovery.
-
+\clearpage
 \textbf{Results and code.} Every number here comes from result files saved in the repository,
 along with the commands to reproduce them. See the
 \href{https://github.com/kevins4202/redactor/blob/main/docs/evaluation.md}{evaluation steps},

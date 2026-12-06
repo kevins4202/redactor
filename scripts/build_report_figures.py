@@ -46,10 +46,10 @@ print('Wrote result and margin charts from saved JSON.')
 
 report=json.loads((ROOT/'results/final-synthetic.json').read_text())
 names=['box','lasso','gate','affine','classical','sam2']
-rows=['Box start','Original outline','Flow gate','Scale + refinement','Recovery added','SAM 2']
+rows=['Rectangle selection','Freehand selection','Motion reliability check','Resize and update mask','Search for lost target','Pretrained video segmentation']
 scenarios=['translation','scale','occlusion','cut']
 matrix=np.array([[next(r['mean_iou'] for r in report['runs'] if r['method']==m and r['sequence']==s and r['slack']==5) for s in scenarios] for m in names])
-fig,ax=plt.subplots(figsize=(9.5,4.1),layout='constrained')
+fig,ax=plt.subplots(figsize=(10.8,4.1),layout='constrained')
 ax.imshow(matrix,cmap='YlGn',vmin=0,vmax=1,aspect='auto')
 ax.set_xticks(range(4),['Move','Shrink','Hide behind a pillar','Scene cut'])
 ax.set_yticks(range(6),rows);ax.tick_params(length=0)
