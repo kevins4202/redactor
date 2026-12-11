@@ -5,97 +5,158 @@
 <title>Video removal</title>
 <style>
 :root{font-family:system-ui,-apple-system,sans-serif;color:#1f2933;background:#f5f6f8;color-scheme:light}
-*{box-sizing:border-box}body{margin:0}main{max-width:1000px;margin:64px auto;padding:0 24px}
+*{box-sizing:border-box}body{margin:0}main{max-width:1440px;margin:40px auto;padding:0 24px}
 h1{font-size:32px;letter-spacing:-1px;margin:0 0 10px}p{line-height:1.55;color:#536071}
-form{background:white;border:1px solid #dde2e8;border-radius:14px;padding:24px;margin:28px 0}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px;align-items:start;margin-top:28px}
+form,.outputs{min-width:0;background:white;border:1px solid #dde2e8;border-radius:14px;padding:24px;margin:0}
 label{display:block;font-weight:600;margin-bottom:10px}input{font:inherit}input[type=file]{display:block;width:100%;margin-bottom:8px}.example{background:none;color:#2459cf;padding:0;margin:0 0 24px;font-size:14px;text-decoration:underline;font-weight:400}
+.selection{margin:20px 0}canvas{display:block;width:auto;height:auto;max-width:100%;max-height:65vh;border-radius:8px;touch-action:none;cursor:crosshair;background:#17202c}.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.secondary{background:#e4ebfb;color:#204692}.targets{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.targets button{font-size:13px;padding:7px 10px;background:#edf1f6;color:#27384d}.review-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}.review-list button{text-align:left;background:white;color:#253147;border:1px solid #d4dbe5;padding:10px;font-size:13px}.review-list img{width:100%;display:block;border-radius:4px;margin-bottom:8px}.review{margin-top:30px}
 input[type=text]{width:100%;padding:13px;border:1px solid #aeb8c4;border-radius:7px;margin-bottom:18px}
 button,.download{font:inherit;font-weight:600;border:0;border-radius:7px;padding:12px 18px;background:#2459cf;color:white;cursor:pointer;text-decoration:none;display:inline-block}
 button:disabled{opacity:.55;cursor:wait}input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #86afff;outline-offset:3px}
 .hint{font-size:14px;margin:0 0 18px}.status{margin:18px 0 0;min-height:24px}.error{color:#a02020}
-.previews{display:grid;grid-template-columns:1fr 1fr;gap:24px}h2{font-size:17px;margin:0 0 12px}video{display:block;width:100%;background:#131a24;border-radius:10px;max-height:440px}
+.previews{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}h2{font-size:17px;margin:0 0 12px}video{display:block;width:100%;background:#131a24;border-radius:10px;max-height:440px}
 .placeholder{border:1px dashed #b8c3d1;border-radius:10px;min-height:170px;display:grid;place-content:center;text-align:center;padding:20px;color:#647084}
 .download{margin-top:16px;background:#e4ebfb;color:#204692;font-size:14px}[hidden]{display:none!important}
-@media(max-width:650px){main{margin:32px auto}.previews{grid-template-columns:1fr}form{padding:20px}}
+@media(max-width:900px){main{margin:32px auto}.workspace{grid-template-columns:1fr}}
+@media(max-width:650px){.previews{grid-template-columns:1fr}form,.outputs{padding:20px}}
 </style>
 </head>
 <body><main>
 <h1>Remove something from a video</h1>
-<p>Choose a video, describe one object, and preview the result.</p>
+<p>Choose a video. Draw boxes around objects or describe one, then check the masks.</p>
+<div class="workspace">
 <form id="form">
 <label for="video">Your video</label>
 <input id="video" name="video" type="file" accept="video/*" required>
 <button id="example" class="example" type="button">Try the example clip</button>
 <label for="text">What do you want to remove?</label>
-<input id="text" name="text" type="text" maxlength="300" placeholder="e.g. the woman wearing a white skirt" required>
-<p class="hint">Use a short clip (up to 300 frames) without scene cuts. The object should be visible at the start. Processing can take several minutes.</p>
-<button id="submit" type="submit">Remove object</button>
+<input id="text" name="text" type="text" maxlength="300" placeholder="Describe an object, or draw boxes below">
+<div class="selection" id="selection-area" hidden>
+<p class="hint">Draw a box around each object on this first frame (up to five). Boxes take priority over text.</p>
+<canvas id="selection" aria-label="Draw object selection boxes on the first frame"></canvas>
+<div id="targets" class="targets"></div>
+</div>
+<p class="hint">Use a short clip (up to 300 frames) without scene cuts. Selected objects must be visible at the start.</p>
+<div class="actions"><button id="mask-preview" type="button" class="secondary" disabled>Preview masks</button>
+<button id="submit" type="submit" disabled>Remove selected objects</button></div>
 <p id="status" class="status" role="status" aria-live="polite">Your video stays on this computer.</p>
 </form>
+<aside class="outputs" aria-label="Video output and review">
 <section class="previews" aria-label="Video previews">
 <div><h2>Original</h2><video id="original" controls playsinline hidden></video><div id="original-empty" class="placeholder">Choose a video to preview it here.</div></div>
 <div><h2>Result</h2><video id="result" controls playsinline hidden></video><div id="result-empty" class="placeholder">Your edited video will appear here.</div><a id="download" class="download" download="removed.mp4" hidden>Download video</a></div>
 </section>
+<section id="review" class="review" hidden><h2 id="review-title"></h2>
+<p class="hint">Click a thumbnail to inspect that moment in both videos. These hints can miss errors; review the result before sharing.</p>
+<div id="review-list" class="review-list"></div><p id="review-detail" class="hint"></p></section>
+</aside>
+</div>
 </main>
 <script>
-const form=document.querySelector('#form'),file=document.querySelector('#video'),text=document.querySelector('#text');
-const status=document.querySelector('#status'),button=document.querySelector('#submit');
-const original=document.querySelector('#original'),result=document.querySelector('#result'),download=document.querySelector('#download');
-const example=document.querySelector('#example');
-let originalUrl, previewController;
-let selectionVersion=0, previewAttempted=false;
+const $=id=>document.getElementById(id);
+const form=$('form'),file=$('video'),text=$('text'),status=$('status'),submit=$('submit');
+const original=$('original'),result=$('result'),download=$('download'),example=$('example');
+const canvas=$('selection'),ctx=canvas.getContext('2d'),preview=$('mask-preview');
+const colors=['#37b95f','#eb872d','#a555dc','#1ebedc','#d25a64'];
+let originalUrl,videoController,frameController,maskController,baseImage,maskImage,boxes=[],approved=null;
+let selectionVersion=0,videoVersion=0,previewAttempted=false,busy=false,drag=null,nextId=1,boxesFromText=false;
 function message(value,error=false){status.textContent=value;status.classList.toggle('error',error)}
-function clearResult(){result.pause();result.removeAttribute('src');result.load();result.hidden=true;download.hidden=true;document.querySelector('#result-empty').hidden=false}
-file.addEventListener('change',()=>{
- clearResult();selectionVersion++;previewAttempted=false;previewController?.abort();if(originalUrl)URL.revokeObjectURL(originalUrl);
- const selected=file.files[0];original.hidden=!selected;document.querySelector('#original-empty').hidden=!!selected;document.querySelector('#original-empty').textContent='Choose a video to preview it here.';
- if(selected){originalUrl=URL.createObjectURL(selected);original.src=originalUrl}
- message('Your video stays on this computer.');
-});
-original.addEventListener('error',async()=>{
- const selected=file.files[0];if(!selected)return;
- const empty=document.querySelector('#original-empty');original.hidden=true;empty.hidden=false;
- if(previewAttempted){empty.textContent='Could not play the preview. You can still process the video.';return}
- previewAttempted=true;const version=selectionVersion;
- previewController=new AbortController();empty.textContent='Preparing a playable preview…';
+function controls(){
+ file.disabled=text.disabled=example.disabled=busy;
+ preview.disabled=busy||!file.files[0]||(!boxes.length&&!text.value.trim());
+ submit.disabled=busy||!approved;
+ document.querySelectorAll('#targets button').forEach(b=>b.disabled=busy);
+}
+function clearResult(){result.pause();result.removeAttribute('src');result.load();result.hidden=true;download.hidden=true;$('result-empty').hidden=false;$('review').hidden=true}
+function invalidate(){approved=null;maskImage=null;selectionVersion++;maskController?.abort();clearResult();paint();controls();message('Click Preview masks to check your selection.')}
+function targetButtons(){
+ $('targets').replaceChildren();
+ boxes.forEach((box,i)=>{
+  const b=document.createElement('button');b.type='button';b.textContent='Object '+box.id+' ×';b.style.borderBottom='3px solid '+colors[i%colors.length];
+  b.setAttribute('aria-label','Remove selection '+box.id);
+  b.onclick=()=>{boxes=boxes.filter(x=>x!==box);boxesFromText=false;invalidate();targetButtons()};$('targets').append(b);
+ });controls();
+}
+function paint(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);if(maskImage||baseImage)ctx.drawImage(maskImage||baseImage,0,0,canvas.width,canvas.height);
+ [...boxes,...(drag?[{id:nextId,box:[drag.x,drag.y,drag.ex,drag.ey]}]:[])].forEach((item,i)=>{
+  const [a,b,c,d]=item.box;const x=Math.min(a,c)*canvas.width,y=Math.min(b,d)*canvas.height,w=Math.abs(c-a)*canvas.width,h=Math.abs(d-b)*canvas.height;
+  ctx.strokeStyle=colors[i%colors.length];ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);ctx.fillStyle=colors[i%colors.length];ctx.fillRect(x,Math.max(0,y-21),64,21);
+  ctx.fillStyle='white';ctx.font='13px system-ui';ctx.fillText('Object '+item.id,x+4,Math.max(15,y-6));
+ });
+}
+function point(e){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]}
+canvas.onpointerdown=e=>{if(busy||!baseImage)return;if(boxes.length>=5){message('You can select up to five objects.',true);return}const [x,y]=point(e);drag={x,y,ex:x,ey:y};canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(!drag)return;[drag.ex,drag.ey]=point(e);paint()};
+canvas.onpointerup=e=>{
+ if(!drag)return;const [ex,ey]=point(e),d=drag;drag=null;
+ const box=[Math.min(d.x,ex),Math.min(d.y,ey),Math.max(d.x,ex),Math.max(d.y,ey)];
+ if((box[2]-box[0])*canvas.width>=4&&(box[3]-box[1])*canvas.height>=4){boxes.push({id:String(nextId++),box});boxesFromText=false;invalidate();targetButtons();message('Click Preview masks to check your selection.')}else paint();
+};
+canvas.onpointercancel=()=>{drag=null;paint()};
+async function loadFrame(selected,version){
+ frameController=new AbortController();
  try{
   const data=new FormData();data.append('video',selected);
-  const response=await fetch('/preview',{method:'POST',body:data,signal:previewController.signal});
-  if(!response.ok){const error=await response.json();throw new Error(error.detail||'Could not prepare the preview.')}
-  const blob=await response.blob();if(version!==selectionVersion)return;
-  if(originalUrl)URL.revokeObjectURL(originalUrl);
-  originalUrl=URL.createObjectURL(blob);original.src=originalUrl;original.load();original.hidden=false;empty.hidden=true;
- }catch(error){
-  if(version!==selectionVersion||error.name==='AbortError')return;
-  empty.textContent=error.message+' You can still try processing the video.';
- }
+  const response=await json(await fetch('/selection-frame',{method:'POST',body:data,signal:frameController.signal}));
+  const image=new Image();image.src=response.image;await image.decode();if(version!==videoVersion)return;
+  canvas.width=response.width;canvas.height=response.height;baseImage=image;$('selection-area').hidden=false;paint();
+ }catch(error){if(version===videoVersion&&error.name!=='AbortError')message(error.message,true)}
+}
+file.addEventListener('change',()=>{
+ videoController?.abort();frameController?.abort();maskController?.abort();selectionVersion++;videoVersion++;previewAttempted=false;boxes=[];approved=null;maskImage=baseImage=null;nextId=1;boxesFromText=false;drag=null;
+ clearResult();targetButtons();$('selection-area').hidden=true;if(originalUrl)URL.revokeObjectURL(originalUrl);
+ const selected=file.files[0];original.hidden=!selected;$('original-empty').hidden=!!selected;$('original-empty').textContent='Choose a video to preview it here.';
+ if(selected){originalUrl=URL.createObjectURL(selected);original.src=originalUrl;original.load();loadFrame(selected,videoVersion)}message('Describe an object, or draw selection boxes on the first frame.');controls();
 });
-text.addEventListener('input',clearResult);
+original.addEventListener('error',async()=>{
+ const selected=file.files[0];if(!selected)return;const empty=$('original-empty');original.hidden=true;empty.hidden=false;
+ if(previewAttempted){empty.textContent='Could not play the preview. You can still use text selection.';return}
+ previewAttempted=true;const version=videoVersion;videoController=new AbortController();empty.textContent='Preparing a playable preview…';
+ try{const data=new FormData();data.append('video',selected);const response=await fetch('/preview',{method:'POST',body:data,signal:videoController.signal});
+  if(!response.ok)throw new Error('Could not prepare the video preview.');const blob=await response.blob();if(version!==videoVersion)return;
+  if(originalUrl)URL.revokeObjectURL(originalUrl);originalUrl=URL.createObjectURL(blob);original.src=originalUrl;original.load();original.hidden=false;empty.hidden=true;
+ }catch(error){if(version!==videoVersion||error.name==='AbortError')return;empty.textContent=error.message+' You can still use text selection.'}
+});
+text.addEventListener('input',()=>{if(boxesFromText){boxes=[];boxesFromText=false;targetButtons()}invalidate()});
 example.addEventListener('click',async()=>{
- example.disabled=true;
- try{
-  const response=await fetch('/example',{cache:'no-store'});if(!response.ok)throw new Error('Could not load the example.');
-  const transfer=new DataTransfer();transfer.items.add(new File([await response.blob()],'occlusion.mp4',{type:'video/mp4'}));
-  file.files=transfer.files;text.value='dog';file.dispatchEvent(new Event('change'));
- }catch(error){message(error.message,true)}finally{example.disabled=false}
+ example.disabled=true;try{const response=await fetch('/example',{cache:'no-store'});if(!response.ok)throw new Error('Could not load the example.');
+ const transfer=new DataTransfer();transfer.items.add(new File([await response.blob()],'example.mp4',{type:'video/mp4'}));file.files=transfer.files;text.value='dog';file.dispatchEvent(new Event('change'));
+ }catch(error){message(error.message,true)}finally{controls()}
 });
 async function json(response){const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Could not process this request.');return data}
-form.addEventListener('submit',async event=>{
- event.preventDefault();if(!text.value.trim()){message('Describe the object to remove.',true);text.focus();return}
- if(file.files[0].size>256*1024*1024){message('Choose a video smaller than 256 MB.',true);return}
- const data=new FormData(form);clearResult();file.disabled=text.disabled=button.disabled=example.disabled=true;button.textContent='Processing…';message('Uploading your video…');
+preview.onclick=async()=>{
+ if(!file.files[0])return;const version=selectionVersion,usedText=!boxes.length;
+ maskController=new AbortController();busy=true;controls();message('Preparing the first-frame mask preview…');
  try{
-  const job=await json(await fetch('/jobs',{method:'POST',body:data}));
-  while(true){
-   const state=await json(await fetch('/jobs/'+job.id));message(state.message);
-   if(state.status==='failed')throw new Error(state.message);
-   if(state.status==='complete'){
-    result.src='/jobs/'+job.id+'/output';result.hidden=false;document.querySelector('#result-empty').hidden=true;
-    download.href=result.src;download.hidden=false;break;
-   }
+  const data=new FormData();data.append('video',file.files[0]);data.append('text',text.value);
+  if(boxes.length)data.append('targets',JSON.stringify({coordinate_space:'normalized',targets:boxes}));
+  const response=await json(await fetch('/selection-preview',{method:'POST',body:data,signal:maskController.signal}));if(version!==selectionVersion)return;
+  const image=new Image(),clean=new Image();image.src=response.image;clean.src=response.frame;await Promise.all([image.decode(),clean.decode()]);if(version!==selectionVersion)return;
+  canvas.width=response.width;canvas.height=response.height;maskImage=image;baseImage=clean;
+  boxes=response.selection.targets;boxesFromText=usedText;nextId=Math.max(...boxes.map(x=>Number(x.id)))+1;approved=response.selection;$('selection-area').hidden=false;paint();targetButtons();
+  message('Check the colored masks. Redraw a box if needed, then remove the selected objects.');
+ }catch(error){if(error.name!=='AbortError')message(error.message,true)}finally{busy=false;controls()}
+};
+function showReview(job,state){
+ const list=$('review-list');list.replaceChildren();$('review').hidden=false;
+ $('review-title').textContent=state.review.length?'Review '+state.review.length+' section'+(state.review.length===1?'':'s'):'No automatic warnings';
+ for(const interval of state.review){
+  const b=document.createElement('button'),image=document.createElement('img'),label=document.createElement('span');
+  image.src='/jobs/'+job+'/review/'+interval.start_frame+'.jpg';image.loading='lazy';image.alt='Mask at '+interval.seconds.toFixed(2)+' seconds';
+  label.textContent=interval.seconds.toFixed(2)+'s · '+interval.reasons.join('; ');b.append(image,label);
+  b.onclick=()=>{[original,result].forEach(v=>{v.pause();v.currentTime=interval.seconds+.1/state.fps});$('review-detail').textContent=(interval.targets.length?'Object '+interval.targets.join(', ')+': ':'')+interval.reasons.join('; ')};list.append(b);
+ }
+}
+form.addEventListener('submit',async event=>{
+ event.preventDefault();if(!approved||busy)return;
+ const data=new FormData();data.append('video',file.files[0]);data.append('targets',JSON.stringify(approved));clearResult();busy=true;controls();submit.textContent='Processing…';message('Uploading your video…');
+ try{const job=await json(await fetch('/jobs',{method:'POST',body:data}));
+  while(true){const state=await json(await fetch('/jobs/'+job.id));message(state.message);if(state.status==='failed')throw new Error(state.message);
+   if(state.status==='complete'){result.src='/jobs/'+job.id+'/output';result.hidden=false;$('result-empty').hidden=true;download.href=result.src;download.hidden=false;showReview(job.id,state);break}
    await new Promise(resolve=>setTimeout(resolve,1200));
   }
- }catch(error){message(error.message||'Something went wrong. Please try again.',true)}
- finally{file.disabled=text.disabled=button.disabled=example.disabled=false;button.textContent='Remove object'}
+ }catch(error){message(error.message||'Something went wrong. Please try again.',true)}finally{busy=false;submit.textContent='Remove selected objects';controls()}
 });
 </script></body></html>

@@ -67,12 +67,12 @@ def test_restart_keeps_correction_and_yields_each_frame_once(tmp_path, confirm):
     state = {}
     if not confirm:
         with pytest.raises(RuntimeError, match='could not confirm'):
-            list(model._propagate_direction(state, images, 0, False, {0}, None))
+            list(model._propagate_direction(state, images, 0, False, {'one':{0}}, None, {'one':1}))
         assert not model.predictor.active
         return
-    results = list(model._propagate_direction(state, images, 0, False, {0}, None))
-    assert [i for i, _, _ in results] == list(range(5))
-    assert np.array_equal(results[3][1], moved) and np.array_equal(results[4][1], moved)
+    results = list(model._propagate_direction(state, images, 0, False, {'one':{0}}, None, {'one':1}))
+    assert [i for i, _ in results] == list(range(5))
+    assert np.array_equal(results[3][1]['one'][0], moved) and np.array_equal(results[4][1]['one'][0], moved)
     assert [event['frame'] for event in model.recovery_events] == [3]
     assert [row['state'] for row in model.tracking_log] == ['tracking','missing','missing','recovered','tracking']
     assert not model.predictor.active

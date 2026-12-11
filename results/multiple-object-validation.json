@@ -1,0 +1,183 @@
+{
+  "date": "2026-12-10",
+  "device": {
+    "name": "SAM 2.1 Base+",
+    "config": "configs/sam2.1/sam2.1_hiera_b+.yaml",
+    "checkpoint_sha256": "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
+    "source_revision": "2b90b9f5ceec907a1c18123530e92e794ad901a4",
+    "recovery": "appearance search after two missing/unreliable masks",
+    "device": "mps",
+    "image_size": 512,
+    "precision": "float16",
+    "torch": "2.7.1"
+  },
+  "tests": {
+    "regular_passed": 28,
+    "optional_model_cases_passed": 6,
+    "model_suite_seconds": 136.89,
+    "preview_export_masks_equal": true,
+    "commands": [
+      "python -m pytest -p no:capture -q",
+      "REDACTOR_MODEL_TESTS=1 python -m pytest -p no:capture -q tests/test_sam_backend.py"
+    ]
+  },
+  "controlled_gui_run": {
+    "source": "output/multi-object-validation/two-objects-occlusion.mp4",
+    "truth": "output/multi-object-validation/truth.npz",
+    "job": "output/multi-object-validation/gui/db39eb0a858643e3a0a7aa4368536f0b",
+    "frames": 60,
+    "fps": 15.0,
+    "seconds": 53.60244429204613,
+    "scope": "Two textured synthetic pedestrians cross behind a fixed pillar. Initial boxes are drawn by hand in the GUI. Ground truth is used for evaluation only.",
+    "selection": {
+      "source": "manual boxes",
+      "targets": [
+        {
+          "id": "1",
+          "box": [
+            0.09478935698447893,
+            0.3159802520462518,
+            0.26441241685144123,
+            0.7616603871638301
+          ]
+        },
+        {
+          "id": "2",
+          "box": [
+            0.7355875831485588,
+            0.3159802520462518,
+            0.905210643015521,
+            0.7616603871638301
+          ]
+        }
+      ]
+    },
+    "scores": {
+      "1": {
+        "fixture_target": "red",
+        "first_frame_iou": 0.8557038529337698,
+        "mean_iou_visible_frames": 0.7527294452478372,
+        "last_ten_frames_mean_iou": 0.9365408662319185,
+        "last_ten_frames_wrong_target_mean_iou": 0.0
+      },
+      "2": {
+        "fixture_target": "blue",
+        "first_frame_iou": 0.9292156326865264,
+        "mean_iou_visible_frames": 0.8724444256574987,
+        "last_ten_frames_mean_iou": 0.936175622178142,
+        "last_ten_frames_wrong_target_mean_iou": 0.0
+      }
+    },
+    "review": [
+      {
+        "start_frame": 23,
+        "end_frame": 35,
+        "seconds": 1.533,
+        "reasons": [
+          "Mask size changed suddenly",
+          "Target mask missing"
+        ],
+        "targets": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "start_frame": 38,
+        "end_frame": 40,
+        "seconds": 2.533,
+        "reasons": [
+          "Target mask missing"
+        ],
+        "targets": [
+          "1"
+        ]
+      },
+      {
+        "start_frame": 44,
+        "end_frame": 44,
+        "seconds": 2.933,
+        "reasons": [
+          "Mask position changed suddenly"
+        ],
+        "targets": [
+          "1"
+        ]
+      }
+    ],
+    "recovery_events": []
+  },
+  "gui_checks": [
+    "First frame is visible before drawing",
+    "Forward and reverse drags add separate boxes",
+    "Mask preview enables export",
+    "Removing a box invalidates approval and hides stale output",
+    "Completed result decodes in the browser",
+    "All three warning thumbnails load",
+    "Clicking warning seeks both videos to 1.539666 seconds",
+    "Text-only Grounding DINO selection, SAM preview, and export complete at the normal 8766 address"
+  ],
+  "natural_crosswalk_run": {
+    "input": "output/multi-object-validation/crosswalk-input.mp4",
+    "selection_file": "output/multi-object-validation/crosswalk-targets.json",
+    "output": "output/multi-object-validation/crosswalk-removed.mp4",
+    "frames": 90,
+    "seconds": 79.5532120000571,
+    "review": [
+      {
+        "start_frame": 15,
+        "end_frame": 20,
+        "seconds": 0.5,
+        "reasons": [
+          "Mask size changed suddenly",
+          "Unstable target mask"
+        ],
+        "targets": [
+          "gray-shirt"
+        ]
+      },
+      {
+        "start_frame": 26,
+        "end_frame": 30,
+        "seconds": 0.867,
+        "reasons": [
+          "Mask size changed suddenly",
+          "Unstable target mask"
+        ],
+        "targets": [
+          "gray-shirt"
+        ]
+      },
+      {
+        "start_frame": 88,
+        "end_frame": 88,
+        "seconds": 2.933,
+        "reasons": [
+          "Unstable target mask"
+        ],
+        "targets": [
+          "gray-shirt"
+        ]
+      }
+    ],
+    "scope": "Visual smoke test only, first 90 frames of crosswalk.mp4; no new ground truth or quantitative accuracy claim.",
+    "observations": [
+      "Both selected masks propagate to the end; the distant target is intermittently unstable.",
+      "Moving foreground people and vehicles contaminate reconstruction, leaving visible smearing."
+    ]
+  },
+  "limitations": [
+    "These controlled fixtures do not establish general accuracy on natural occlusions.",
+    "Recovery can miss confident identity mistakes; warnings are uncalibrated review hints.",
+    "Only objects visible in the first frame can be selected; maximum five targets.",
+    "Moving bystanders, never-visible background and parallax still cause reconstruction artifacts."
+  ],
+  "text_gui_run": {
+    "job": "output/studio/621dd58f75084c1db42d0721338278c7",
+    "prompt": "dog",
+    "frames": 75,
+    "fps": 15.0,
+    "export_seconds": 94.22832166601438,
+    "verified": "Grounding DINO selects dog, SAM mask preview is correct, exported result decodes in browser (readyState 4, duration 5 seconds)."
+  }
+}

@@ -34,6 +34,29 @@ def test_permanent_hole_is_not_claimed_observed():
     assert np.array_equal(result.image[mask == 0], frame[mask == 0])
 
 
+def test_all_selected_objects_are_excluded_from_replacement_sources():
+    rng = np.random.default_rng(581)
+    background = rng.integers(30,180,(96,144,3),dtype=np.uint8)
+    frames,unions = [],[]
+    # The second object visits the first object's old position. Neither color
+    # should be copied as background when both objects are selected.
+    for left,right in [(10,45),(45,10),(80,110),(110,80)]:
+        frame = background.copy()
+        masks = []
+        for x,color in [(left,(0,0,255)),(right,(255,0,0))]:
+            mask = np.zeros(background.shape[:2],np.uint8)
+            mask[30:60,x:x+15] = 255
+            frame[mask>0] = color
+            masks.append(mask)
+        frames.append(frame)
+        unions.append(cv2.bitwise_or(*masks))
+    model = BackgroundReconstructor(frames,unions)
+    for index in range(len(frames)):
+        result = model.reconstruct(index,'unaligned')
+        assert np.array_equal(result.image,background)
+        assert result.observed[unions[index]>0].all()
+
+
 def test_alignment_recovers_known_camera_translation():
     rng = np.random.default_rng(11)
     background = rng.integers(0, 256, (160, 240, 3), dtype=np.uint8)

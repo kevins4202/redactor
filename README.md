@@ -1,6 +1,6 @@
 # Text-guided video object removal
 
-Describe an object. Grounding DINO selects it, SAM 2 tracks its mask, and our
+Draw boxes around objects, or describe one for Grounding DINO to select. SAM 2 tracks each mask, and our
 OpenCV pipeline reconstructs the background from other frames. Unrecoverable
 pixels use spatial inpainting. No generative video model is used.
 
@@ -11,15 +11,27 @@ source .venv/bin/activate
 python app.py
 ```
 
-Open **http://127.0.0.1:8766**. Upload a video (or try the controlled occlusion example), describe the object, and click
-**Remove object**. The page shows progress, then previews the result with a download
-link. If the browser cannot play the original codec, the app automatically makes
+Open **http://127.0.0.1:8766**.
+Selection controls are on the left; original/output videos and flagged sections
+are on the right. Small screens use a stacked layout.
+
+1. Upload a video, or try the controlled occlusion example.
+2. Draw a box around each object on the first frame (up to five). Alternatively, describe one object.
+3. Click **Preview masks** and check the colored masks. Click an object's × to remove a box and redraw it if needed.
+4. Click **Remove selected objects**. Preview or download the result, then inspect the flagged sections below it. Clicking a thumbnail seeks both videos to that moment.
+
+Boxes take priority over text. Changing a selection requires another mask preview.
+If the browser cannot play the original codec, the app automatically makes
 a temporary H.264 preview. Removal still uses the untouched original video.
 Processing stays local and uses the same pipeline as the command line.
-Use one short shot (up to 300 frames) with the target visible at the start.
-Recovery runs automatically when the target is lost: a conservative appearance search
+Use one short shot (up to 300 frames) with every selected object visible at the start.
+Recovery runs independently when a target is lost: a conservative appearance search
 re-prompts SAM and continues tracking. No extra controls are needed. Recovery events
-and per-frame tracking states are recorded in the output JSON.
+and per-frame tracking states are recorded in the output JSON. Missing or unstable masks,
+abrupt size/motion changes, overlapping target boxes, recovery, and weak background support
+produce review hints. These can miss errors and can also flag correct frames.
+All selected masks are combined before reconstruction, including when excluding objects
+from source frames, so another selected object cannot become replacement background.
 Only one video processes at a time. Uploads and outputs stay in `output/studio`.
 Keep the server running until processing finishes; sessions reset on restart.
 
@@ -53,7 +65,8 @@ is selected automatically for SAM; local processing can be slow. Footage stays o
 the machine running the program.
 
 Inspect `output/example-assets/selection.jpg` to check that the correct object was
-selected. That folder contains the selection record and one compressed mask file.
+selected. That folder contains the selection record, portable `targets.json`, combined
+`masks.npz`, and per-object `object-masks.npz`.
 Normal runs generate only the final reconstruction; comparisons belong in the benchmark.
 `output/example.mp4` is the final reconstruction; `output/example.json` records
 settings and observation support. Add `--overwrite` to replace existing outputs.
@@ -66,10 +79,23 @@ python scripts/remove_object.py examples/dog.mp4 --text dog -o output/dog.mp4
 
 Instead of text, use `--box x1 y1 x2 y2` in original source coordinates. `--masks`
 reuses original-resolution masks for controlled reconstruction comparisons.
+For multiple objects, use `--targets targets.json` with original-pixel boxes:
+
+```json
+{"coordinate_space":"pixels","targets":[
+  {"id":"1","box":[34,76,95,183]},
+  {"id":"2","box":[265,76,326,183]}
+]}
+```
+
+`coordinate_space: "normalized"` also accepts coordinates between 0 and 1. Each
+object needs a unique string ID. The saved `targets.json` can be reused directly.
 
 ## Results and tests
 
 [Open the completed demos](results/demo.html) · [Read the measured results](results/README.md)
+
+[Multiple-object GUI and occlusion validation](results/multiple-object-validation.md)
 
 ```sh
 python scripts/benchmark_removal.py
@@ -77,7 +103,7 @@ python -m pytest -p no:capture -q
 REDACTOR_MODEL_TESTS=1 python -m pytest -p no:capture -q
 ```
 
-The first test command skips the three optional actual-model tests. The benchmark
+The first test command skips the optional actual-model tests. The benchmark
 compares spatial filling, unaligned temporal reconstruction, and aligned temporal
 reconstruction with identical masks. It evaluates background reconstruction,
 not the proposal's tracking IoU/leakage tests.
@@ -100,7 +126,7 @@ project have been removed from this branch. Their tracked versions remain in Git
 history. Completed demos are under `output/demos/`; current benchmark videos are under
 `output/benchmarks/`. Older generated runs and intermediates have been deleted.
 
-This is a short-clip prototype: one target visible in the first frame, one shot,
+This is a short-clip prototype: up to five targets visible in the first frame, one shot,
 at most 300 frames, and output capped at 640 pixels wide. Text uses the highest
 scoring first-frame candidate and can be wrong. Reconstruction uses background
 alignment and a masked temporal median; moving bystanders, parallax, seams,

@@ -102,94 +102,143 @@ class VideoSegmenter:
             return self.torch.autocast("mps", dtype=self.torch.float16)
         return nullcontext()
 
-    def propagate(self, frame_dir, prompts, shape, cancelled=None):
-        """Yield each frame once; recover a lost target before reconstructing its frame."""
+    def preview(self, frame_dir, prompts):
+        """Use the same video predictor and JPEG input as export, on frame zero only."""
         state = None
-        self.recovery_events = []
-        self.tracking_log = []
+        with self.torch.inference_mode(), self.context():
+            try:
+                state = self.predictor.init_state(str(frame_dir), offload_video_to_cpu=True,
+                                                  offload_state_to_cpu=True)
+                names = list(dict.fromkeys(prompt.instance_id for prompt in prompts))
+                for prompt in prompts:
+                    ids_index = names.index(prompt.instance_id)+1
+                    self.predictor.add_new_points_or_box(
+                        state,0,ids_index,box=prompt_box(prompt,(state['video_height'],state['video_width'])))
+                # Finalize every object's conditioning masks exactly as export does.
+                # Interactive add-box results can contain temporary masks for other IDs.
+                iterator = self.predictor.propagate_in_video(state,start_frame_idx=0,max_frame_num_to_track=0)
+                try:
+                    _,ids,logits = next(iterator)
+                finally:
+                    iterator.close()
+                return {name:self._mask(ids,logits,offset+1) for offset,name in enumerate(names)}
+            finally:
+                if state is not None:
+                    self.predictor.reset_state(state)
+
+    def propagate(self, frame_dir, prompts, shape, cancelled=None):
+        """Single-target compatibility for existing benchmarks and callers."""
+        names = list(dict.fromkeys(prompt.instance_id for prompt in prompts))
+        if len(names) != 1:
+            raise ValueError('Use propagate_objects for multiple target IDs')
+        for index, outputs in self.propagate_objects(frame_dir,prompts,shape,cancelled):
+            mask, stability = outputs[names[0]]
+            yield index,mask,stability
+
+    def propagate_objects(self, frame_dir, prompts, shape, cancelled=None):
+        """Keep independent IDs and recovery state; yield every frame once."""
+        state = None
+        self.recovery_events, self.tracking_log = [], []
         if not prompts:
-            raise ValueError("Supply at least one target prompt")
+            raise ValueError('Supply at least one target prompt')
+        names = list(dict.fromkeys(prompt.instance_id for prompt in prompts))
+        initial = {name:min(p.frame_index for p in prompts if p.instance_id==name) for name in names}
+        if len(set(initial.values())) != 1:
+            raise ValueError('All selected objects must be visible on the starting frame')
+        object_ids = {name:offset+1 for offset,name in enumerate(names)}
+        prompt_frames = {name:{p.frame_index for p in prompts if p.instance_id==name} for name in names}
+        start = min(initial.values())
         with self.torch.inference_mode(), self.context():
             try:
                 check_cancelled(cancelled)
-                images = FrameStore(frame_dir, self.predictor.image_size)
+                images = FrameStore(frame_dir,self.predictor.image_size)
                 with tempfile.TemporaryDirectory(prefix='redactor-initialize-') as directory:
-                    shutil.copyfile(images.paths[0], Path(directory) / '000000.jpg')
-                    state = self.predictor.init_state(directory, offload_video_to_cpu=True,
-                                                       offload_state_to_cpu=True)
-                state['images'] = images
-                state['num_frames'] = len(images)
+                    shutil.copyfile(images.paths[0],Path(directory)/'000000.jpg')
+                    state = self.predictor.init_state(directory,offload_video_to_cpu=True,offload_state_to_cpu=True)
+                state['images'],state['num_frames'] = images,len(images)
                 for prompt in prompts:
                     check_cancelled(cancelled)
-                    box = prompt_box(prompt, shape)
-                    self.predictor.add_new_points_or_box(state, prompt.frame_index, 1, box=box)
-                start = min(prompt.frame_index for prompt in prompts)
-                prompt_frames = {prompt.frame_index for prompt in prompts}
-                for reverse in ([False, True] if start > 0 else [False]):
-                    yield from self._propagate_direction(state, images, start, reverse, prompt_frames, cancelled)
+                    self.predictor.add_new_points_or_box(state,prompt.frame_index,object_ids[prompt.instance_id],
+                                                         box=prompt_box(prompt,shape))
+                for reverse in ([False,True] if start>0 else [False]):
+                    yield from self._propagate_direction(state,images,start,reverse,prompt_frames,cancelled,object_ids)
             finally:
                 if state is not None:
                     self.predictor.reset_state(state)
                     state.clear()
 
-    def _mask(self, ids, logits):
-        scores = logits[ids.index(1), 0].float().cpu().numpy()
+    def _mask(self, ids, logits, object_id=1):
+        scores = logits[ids.index(object_id), 0].float().cpu().numpy()
         if not np.isfinite(scores).all():
             raise RuntimeError("The tracking model returned invalid values; no final video was published")
         mask = (scores > 0).astype(np.uint8) * 255
         stability = np.count_nonzero(scores > 1) / max(1, np.count_nonzero(scores > -1))
         return mask, float(stability)
 
-    def _propagate_direction(self, state, images, start, reverse, prompt_frames, cancelled):
-        reference = None
-        missing = 0
-        iterator = self.predictor.propagate_in_video(state, start_frame_idx=start, reverse=reverse)
+    def _propagate_direction(self,state,images,start,reverse,prompt_frames,cancelled,object_ids):
+        references,missing = {},{name:0 for name in object_ids}
+        iterator = self.predictor.propagate_in_video(state,start_frame_idx=start,reverse=reverse)
         try:
             while True:
                 try:
-                    index, ids, logits = next(iterator)
+                    index,ids,logits = next(iterator)
                 except StopIteration:
                     break
                 check_cancelled(cancelled)
-                mask, stability = self._mask(ids, logits)
-                reliable = bool(mask.any()) and stability >= .5
-                frame = None
+                outputs = {name:self._mask(ids,logits,numeric) for name,numeric in object_ids.items()}
+                candidates = {}
                 if self.recover:
                     frame = cv2.imread(str(images.paths[index]))
                     if frame is None:
-                        raise RuntimeError("Could not read a recovery frame")
-                    if reliable and (reference is None or index in prompt_frames):
-                        reference = AppearanceRecovery(frame, mask)
-                    missing = 0 if reliable else missing+1
-                recovered = False
-                if self.recover and reference is not None and missing >= 2:
-                    candidate, score = reference.search(frame)
-                    if candidate is not None:
-                        # Close the old generator before editing SAM's inference state.
-                        iterator.close()
-                        self.predictor.add_new_mask(state, index, 1, candidate > 0)
-                        iterator = self.predictor.propagate_in_video(state, start_frame_idx=index, reverse=reverse)
-                        corrected_index, ids, logits = next(iterator)
-                        if corrected_index != index:
-                            raise RuntimeError("SAM returned the wrong recovery frame")
-                        mask, stability = self._mask(ids, logits)
-                        overlap = np.count_nonzero((mask > 0) & (candidate > 0)) / max(1, np.count_nonzero(mask))
-                        recovered = bool(mask.any()) and stability >= .5 and overlap >= .5
-                        if not recovered:
+                        raise RuntimeError('Could not read a recovery frame')
+                    for name,(mask,stability) in outputs.items():
+                        reliable = bool(mask.any()) and stability>=.5
+                        if reliable and (name not in references or index in prompt_frames[name]):
+                            references[name] = AppearanceRecovery(frame,mask)
+                        missing[name] = 0 if reliable else missing[name]+1
+                        if missing[name]>=2 and name in references and index not in prompt_frames[name]:
+                            candidate,score = references[name].search(frame)
+                            if candidate is not None:
+                                # Do not reacquire another reliably tracked target.
+                                occupied = any(other!=name and st>=.5 and np.count_nonzero((candidate>0)&(m>0))>
+                                               .5*np.count_nonzero(candidate) for other,(m,st) in outputs.items())
+                                if not occupied:
+                                    candidates[name] = (candidate,score)
+                    ambiguous = set()
+                    for name,(candidate,_) in candidates.items():
+                        for other,(competing,_) in candidates.items():
+                            if other!=name and np.count_nonzero((candidate>0)&(competing>0))>.5*min(np.count_nonzero(candidate),np.count_nonzero(competing)):
+                                ambiguous.update([name,other])
+                    candidates = {name:value for name,value in candidates.items() if name not in ambiguous}
+                recovered = set()
+                if candidates:
+                    iterator.close()
+                    for name,(candidate,_) in candidates.items():
+                        self.predictor.add_new_mask(state,index,object_ids[name],candidate>0)
+                    iterator = self.predictor.propagate_in_video(state,start_frame_idx=index,reverse=reverse)
+                    corrected,ids,logits = next(iterator)
+                    if corrected!=index:
+                        raise RuntimeError('SAM returned the wrong recovery frame')
+                    outputs = {name:self._mask(ids,logits,numeric) for name,numeric in object_ids.items()}
+                    for name,(candidate,score) in candidates.items():
+                        mask,stability = outputs[name]
+                        overlap = np.count_nonzero((mask>0)&(candidate>0))/max(1,np.count_nonzero(mask))
+                        if not mask.any() or stability<.5 or overlap<.5:
                             raise RuntimeError('Recovery could not confirm the target; no final video was published')
-                        if recovered:
-                            missing = 0
-                            self.recovery_events.append({'frame': index, 'reverse': reverse,
-                                                         'match_score': float(score)})
-                            print('recovered target at frame', index, flush=True)
-                if reference is not None and mask.any() and stability >= .5:
-                    reference.area = np.count_nonzero(mask)
-                if reverse and index == start:
+                        missing[name] = 0
+                        recovered.add(name)
+                        self.recovery_events.append({'frame':index,'target_id':name,'reverse':reverse,'match_score':float(score)})
+                        print('recovered target',name,'at frame',index,flush=True)
+                if reverse and index==start:
                     continue
-                self.tracking_log.append({'frame': index, 'state': 'recovered' if recovered else
-                                          'tracking' if mask.any() and stability >= .5 else 'missing',
-                                          'mask_pixels': int(np.count_nonzero(mask)), 'stability': stability})
-                yield index, mask, stability
+                for name,(mask,stability) in outputs.items():
+                    if name in references and mask.any() and stability>=.5:
+                        references[name].area = np.count_nonzero(mask)
+                    self.tracking_log.append({'frame':index,'target_id':name,
+                                              'state':'recovered' if name in recovered else 'tracking' if mask.any() and stability>=.5 else 'missing',
+                                              'mask_pixels':int(np.count_nonzero(mask)),'stability':stability,
+                                              'box':list(mask_box(mask))})
+                yield index,outputs
         finally:
             iterator.close()
 

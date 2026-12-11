@@ -70,3 +70,23 @@ def synthetic_sequence(scenario, count=90, seed=581):
         frames.append(frame)
         masks.append(mask)
     return Sequence(scenario, frames, masks)
+
+
+def multi_object_sequence(count=60, occlusion=True):
+    """Two distinct appearances cross; optional fixed pillar hides both temporarily."""
+    source = synthetic_sequence('translation',count=count)
+    frames,truth = [],{'red':[],'blue':[]}
+    for frame,mask in zip(source.frames,source.masks):
+        frame = frame.copy()
+        blue = cv2.flip(mask,1)
+        reflected = cv2.flip(frame,1)
+        hsv = cv2.cvtColor(reflected,cv2.COLOR_BGR2HSV)
+        hsv[:,:,0] = (hsv[:,:,0].astype(np.int16)+75)%180
+        reflected = cv2.cvtColor(hsv,cv2.COLOR_HSV2BGR)
+        frame[blue>0] = reflected[blue>0]
+        red = mask.copy();red[blue>0] = 0
+        if occlusion:
+            cv2.rectangle(frame,(130,25),(230,225),(100,110,105),-1)
+            red[25:226,130:231] = 0;blue[25:226,130:231] = 0
+        frames.append(frame);truth['red'].append(red);truth['blue'].append(blue)
+    return frames,truth

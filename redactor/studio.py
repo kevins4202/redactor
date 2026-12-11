@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 import re
+import json
 import shutil
 import subprocess
 import sys
@@ -70,7 +71,11 @@ class RemovalJobs:
         tail = []
         try:
             command = [sys.executable, '-u', str(ROOT / 'scripts/remove_object.py'),
-                       str(directory / 'input'), '--text', text, '-o', str(directory / 'output.mp4')]
+                       str(directory / 'input'), '-o', str(directory / 'output.mp4')]
+            if (directory / 'targets.json').is_file():
+                command += ['--targets',str(directory / 'targets.json')]
+            else:
+                command += ['--text',text]
             with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
                 self.process = process
@@ -97,7 +102,10 @@ class RemovalJobs:
             if code or not (directory / 'output.mp4').is_file():
                 detail = next((line for line in reversed(tail) if re.match(r'\w*(Error|Exception):', line)), '')
                 raise RuntimeError(detail or 'Processing failed. Try a short, single-shot video with the object visible at the start.')
-            job.update(status='complete', message='Your video is ready.')
+            report_path = directory / 'output.json'
+            report = json.loads(report_path.read_text()) if report_path.is_file() else {}
+            job.update(status='complete',message='Your video is ready.',review=report.get('review',[]),
+                       fps=report.get('fps',30),frames=report.get('frames',0))
         except Exception as error:
             job.update(status='failed', message=str(error))
         finally:
@@ -154,12 +162,58 @@ def create_app(storage=None, example_video=None):
             shutil.rmtree(directory, ignore_errors=True)
             raise
 
-    @app.post('/jobs', status_code=202)
-    async def start(video: UploadFile = File(...), text: str = Form(...)):
-        text = text.strip()
-        if not text or len(text) > 300:
+    @app.post('/selection-frame')
+    async def selection_frame(video: UploadFile = File(...)):
+        from .selection import first_frame, image_url
+        def decode(path):
+            frame,_ = first_frame(path)
+            return {'image':image_url(frame),'width':frame.shape[1],'height':frame.shape[0]}
+        try:
+            with tempfile.TemporaryDirectory(prefix='.frame-',dir=jobs.storage) as directory:
+                path = Path(directory)/'input'
+                await save_upload(video,path)
+                return await run_in_threadpool(decode,path)
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(400,str(error)) from error
+
+    @app.post('/selection-preview')
+    async def selection_preview(video: UploadFile = File(...), text: str = Form(''), targets: str = Form('')):
+        from .selection import preview_selection, target_spec
+        try:
+            spec = target_spec(targets) if targets else None
+            if len(text)>300:
+                raise ValueError('Descriptions must be at most 300 characters')
+            if spec is None and not text.strip():
+                raise ValueError('Describe an object or draw a box')
+        except ValueError as error:
             await video.close()
-            raise HTTPException(400, 'Describe one object to remove (up to 300 characters).')
+            raise HTTPException(400,str(error)) from error
+        if not jobs.slot.acquire(blocking=False):
+            await video.close()
+            raise HTTPException(409,'Wait for the current preview or video to finish.')
+        try:
+            with tempfile.TemporaryDirectory(prefix='.selection-',dir=jobs.storage) as directory:
+                path = Path(directory)/'input'
+                await save_upload(video,path)
+                return await run_in_threadpool(preview_selection,path,spec,text)
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(400,str(error)) from error
+        finally:
+            jobs.slot.release()
+
+    @app.post('/jobs', status_code=202)
+    async def start(video: UploadFile = File(...), text: str = Form(''), targets: str = Form('')):
+        text = text.strip()
+        from .selection import target_spec
+        spec = None
+        try:
+            if targets:
+                spec = target_spec(targets)
+            elif not text or len(text)>300:
+                raise ValueError('Describe an object or draw selection boxes (text up to 300 characters).')
+        except ValueError as error:
+            await video.close()
+            raise HTTPException(400,str(error)) from error
         if not jobs.slot.acquire(blocking=False):
             await video.close()
             raise HTTPException(409, 'A video is already processing. Wait for it to finish.')
@@ -168,6 +222,8 @@ def create_app(storage=None, example_video=None):
         try:
             directory.mkdir()
             await save_upload(video, directory / 'input')
+            if spec is not None:
+                (directory/'targets.json').write_text(json.dumps(spec))
             jobs.jobs[job_id] = {'status': 'processing', 'message': 'Starting…'}
             jobs.executor.submit(jobs.run, job_id, text)
         except Exception:
@@ -193,6 +249,32 @@ def create_app(storage=None, example_video=None):
         if entry(job_id)['status'] != 'complete':
             raise HTTPException(409, 'The output is not ready yet.')
         return FileResponse(jobs.storage / job_id / 'output.mp4', media_type='video/mp4')
+
+    @app.get('/jobs/{job_id}/review/{frame}.jpg')
+    def thumbnail(job_id: str, frame: int):
+        job = entry(job_id)
+        if job['status']!='complete' or frame not in {item['start_frame'] for item in job.get('review',[])}:
+            raise HTTPException(404,'Review frame not found')
+        directory = jobs.storage/job_id
+        path = directory/f'review-{frame}.jpg'
+        if not path.is_file():
+            import cv2
+            import numpy as np
+            capture = cv2.VideoCapture(str(directory/'input'))
+            try:
+                capture.set(cv2.CAP_PROP_POS_FRAMES,frame)
+                ok,image = capture.read()
+                if not ok:
+                    raise HTTPException(400,'Could not read this review frame')
+            finally:
+                capture.release()
+            with np.load(directory/'output-assets/masks.npz') as saved:
+                width = int(saved['width'])
+                mask = np.unpackbits(saved['packed'][frame],axis=-1)[:,:width]>0
+            image = cv2.resize(image,(width,mask.shape[0]))
+            image[mask] = (.6*image[mask]+.4*np.array([70,180,240])).astype(np.uint8)
+            cv2.imwrite(str(path),image)
+        return FileResponse(path,media_type='image/jpeg')
 
     return app
 

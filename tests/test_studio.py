@@ -17,7 +17,7 @@ def client(tmp_path, monkeypatch):
 import argparse, json, shutil, time
 from pathlib import Path
 p=argparse.ArgumentParser()
-p.add_argument('input');p.add_argument('--text');p.add_argument('-o')
+p.add_argument('input');p.add_argument('--text',default='');p.add_argument('--targets');p.add_argument('-o')
 a=p.parse_args()
 print('selecting target from text', flush=True)
 time.sleep(.25)
@@ -25,7 +25,7 @@ if a.text=='fail':
     raise ValueError('No object matched your description.')
 print('tracking SAM 2', flush=True)
 shutil.copyfile(a.input,a.o)
-Path(a.o).with_suffix('.json').write_text(json.dumps({'text':a.text}))
+Path(a.o).with_suffix('.json').write_text(json.dumps({'text':a.text,'targets':json.loads(Path(a.targets).read_text()) if a.targets else None}))
 print('reconstructed 2 / 3', flush=True)
 ''')
     (tmp_path / 'examples').mkdir()
@@ -126,3 +126,71 @@ def test_preview_decoder_failure_is_cleaned(client):
     browser, storage = client
     assert browser.post('/preview', files={'video': ('v.mp4', b'not a video')}).status_code == 400
     assert not list(storage.iterdir())
+
+
+def test_selection_frame_is_visible_without_browser_video_decoding(client):
+    import base64
+    import cv2
+    import numpy as np
+    browser,storage = client
+    source = Path(__file__).resolve().parents[1]/'examples/dog.mp4'
+    response = browser.post('/selection-frame',files={'video':('dog.mp4',source.read_bytes(),'video/mp4')})
+    assert response.status_code==200
+    data = response.json()
+    image = cv2.imdecode(np.frombuffer(base64.b64decode(data['image'].split(',')[1]),np.uint8),cv2.IMREAD_COLOR)
+    assert image.shape[:2]==(data['height'],data['width'])
+    assert data['width']<=640 and image.std()>10
+    assert not list(storage.iterdir())
+    assert browser.post('/selection-frame',files={'video':('bad.mp4',b'not a video')}).status_code==400
+    assert not list(storage.iterdir())
+
+
+def test_multiple_box_selections_reach_the_worker(client):
+    browser,storage=client
+    spec={'coordinate_space':'normalized','targets':[{'id':'1','box':[.1,.1,.3,.8]},{'id':'2','box':[.6,.1,.9,.8]}]}
+    response=browser.post('/jobs',data={'targets':json.dumps(spec)},files={'video':('two.mp4',b'video')})
+    assert response.status_code==202
+    job=response.json()['id']
+    assert wait(browser,job)['status']=='complete'
+    report=json.loads((storage/job/'output.json').read_text())
+    assert report['targets']==spec and report['text']==''
+
+
+def test_mask_preview_validates_and_serializes_compute(client,monkeypatch):
+    from redactor import selection
+    browser,storage=client
+    spec={'coordinate_space':'normalized','targets':[{'id':'1','box':[.1,.1,.5,.9]}]}
+    def preview(path,targets,text):
+        assert path.read_bytes()==b'video' and targets==spec
+        return {'selection':targets,'objects':[{'id':'1','pixels':120}],'image':'data:image/png;base64,placeholder'}
+    monkeypatch.setattr(selection,'preview_selection',preview)
+    result=browser.post('/selection-preview',data={'targets':json.dumps(spec)},files={'video':('v.mp4',b'video')})
+    assert result.status_code==200 and result.json()['selection']==spec
+    assert not list(storage.iterdir())
+    manager=browser.app.state.removal_jobs
+    manager.slot.acquire()
+    try:
+        assert browser.post('/selection-preview',data={'targets':json.dumps(spec)},files={'video':('v.mp4',b'video')}).status_code==409
+    finally:manager.slot.release()
+    spec['targets'].append(spec['targets'][0])
+    assert browser.post('/jobs',data={'targets':json.dumps(spec)},files={'video':('v.mp4',b'video')}).status_code==400
+
+
+def test_review_thumbnail_is_limited_to_flagged_frames(client,tmp_path):
+    import cv2
+    import numpy as np
+    from redactor.video import VideoWriter
+    browser,storage=client
+    directory=storage/'review-test';directory.mkdir()
+    with VideoWriter(directory/'source.mp4',directory/'unused.mp4',5,(96,64),audio=False) as video:
+        for _ in range(3):video.write(np.full((64,96,3),80,np.uint8))
+    (directory/'source.mp4').rename(directory/'input')
+    assets=directory/'output-assets';assets.mkdir()
+    masks=np.zeros((3,64,96),np.uint8);masks[:,20:40,30:50]=255
+    np.savez_compressed(assets/'masks.npz',packed=np.packbits(masks>0,axis=-1),width=96)
+    browser.app.state.removal_jobs.jobs['review-test']={'status':'complete','review':[{'start_frame':1,'end_frame':2,'seconds':.2,'reasons':['Target mask missing'],'targets':['2']}]}
+    response=browser.get('/jobs/review-test/review/1.jpg')
+    assert response.status_code==200 and response.headers['content-type']=='image/jpeg'
+    image=cv2.imdecode(np.frombuffer(response.content,np.uint8),cv2.IMREAD_COLOR)
+    assert image.shape==(64,96,3) and image[30,40,2]>image[30,40,0]
+    assert browser.get('/jobs/review-test/review/0.jpg').status_code==404
