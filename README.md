@@ -10,6 +10,10 @@
 
 *Click the preview above to open or download [redacted.mp4](redacted.mp4).*
 
+### Final report
+
+Read the final report: [CIS_5810_Redactor_Report.pdf](CIS_5810_Redactor_Report.pdf)
+
 Remove up to five objects using text or selection boxes. Grounding DINO finds
 text-selected objects, SAM 2.1 Base+ tracks their masks with occlusion recovery,
 and OpenCV reconstructs the background from other frames.
