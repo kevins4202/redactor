@@ -31,6 +31,8 @@ The bundled example is a staged dog occlusion clip. Uploads and outputs are save
 in `output/studio/`. Models and the Python environment stay in `models/` and
 `.venv/`; these runtime folders are ignored by Git.
 
+Original videos: [dog](examples/dog.mp4) and [crosswalk](examples/crosswalk.mp4).
+
 ## Command line
 
 ```sh
