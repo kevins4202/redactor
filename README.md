@@ -1,5 +1,9 @@
 # Video removal
 
+[![Watch the final demo](.github/final_demo_thumb.png)](final_demo.mov)
+
+*Click the preview above to open or download [final_demo.mov](final_demo.mov).*
+
 Remove up to five objects using text or selection boxes. Grounding DINO finds
 text-selected objects, SAM 2.1 Base+ tracks their masks with occlusion recovery,
 and OpenCV reconstructs the background from other frames.
