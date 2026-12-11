@@ -81,3 +81,25 @@ def test_empty_reference_rejected():
     frame, _ = scene([])
     with pytest.raises(ValueError):
         AppearanceRecovery(frame, np.zeros(frame.shape[:2], np.uint8))
+
+
+def test_partial_masks_are_completed_only_after_a_loss():
+    from redactor.recovery import complete_partial_masks
+    frames, full, partial, rows = [], [], [], []
+    for i in range(20):
+        frame, (mask,) = scene([10 + 6*i])
+        body = mask.copy()
+        body[30:42] = 0  # the tracker misses the top of the target, like a missing head
+        hidden = 12 <= i < 16
+        tracked = np.zeros_like(mask) if hidden else body if i >= 16 else mask
+        frames.append(frame); full.append(mask); partial.append(tracked)
+        rows.append({'frame': i, 'target_id': 'a', 'mask_pixels': int(np.count_nonzero(tracked)),
+                     'stability': 0. if hidden else 1.})
+    completed, events = complete_partial_masks(frames, {'a': partial}, rows)
+    assert [e['frame'] for e in events] == [16, 17, 18, 19]
+    for i in range(16, 20):
+        assert np.array_equal(completed['a'][i] > 0, full[i] > 0)
+    # Without a loss first, a small mask is left alone (it could be a real change in scale).
+    unchanged, events = complete_partial_masks(frames[:12] + frames[16:], {'a': partial[:12] + partial[16:]},
+                                               [dict(r, frame=n) for n, r in enumerate(rows[:12] + rows[16:])])
+    assert not events

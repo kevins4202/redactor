@@ -103,6 +103,14 @@ def main():
     timings['tracking_and_frame_preparation_seconds'] = time.perf_counter()-stage
     if any(mask is None for mask in masks) or any(not values[0].any() for values in target_masks.values()):
         raise RuntimeError('Incomplete or empty initial segmentation')
+    from redactor.recovery import complete_partial_masks
+    target_masks, completion_events = complete_partial_masks(frames, target_masks, tracking_log)
+    for i in range(len(frames)):
+        masks[i] = np.zeros((height,width),np.uint8)
+        for values in target_masks.values():
+            masks[i] = cv2.bitwise_or(masks[i],values[i])
+    if completion_events:
+        print('completed partial masks on', len(completion_events), 'frames', flush=True)
     stage = time.perf_counter()
     np.savez_compressed(assets/'masks.npz', packed=np.packbits(np.stack(masks) > 0, axis=-1), width=width)
     np.savez_compressed(assets/'object-masks.npz',
@@ -139,7 +147,8 @@ def main():
     review = review_intervals(tracking_log,rows,fps)
     report = {'input': str(args.input), 'input_sha256': hashlib.sha256(args.input.read_bytes()).hexdigest(),
               'selection': selection_info, 'tracking_model': model_info,
-              'recovery_events': recovery_events, 'tracking_log': tracking_log, 'review': review,
+              'recovery_events': recovery_events, 'completion_events': completion_events,
+              'tracking_log': tracking_log, 'review': review,
               'target_ids':list(target_masks), 'frames': len(frames), 'fps': fps,
               'working_resolution': [width, height], 'source_resolution': original_shape[::-1],
               'mask_expansion_pixels': 3, 'maximum_source_candidates': 8, 'opencv_threads': opencv_threads, 'opencv_parallelism': parallelism, 'timings': timings, 'minimum_source_support': 2,

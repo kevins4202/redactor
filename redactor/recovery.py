@@ -72,3 +72,52 @@ class AppearanceRecovery:
         if self.appearance(frame, found) < .60:
             return None, score
         return found, score
+
+
+def complete_partial_masks(frames, target_masks, tracking, selected_frames=10, shrunk=.9, inside=.6):
+    """Add a re-detected target's full selected shape where its mask stays too small.
+
+    After a target is lost behind an occluder, the tracker can pick it up again with only
+    part of it, for example the body without the head. While the mask is still below
+    `shrunk` of the selected size, place the selected shape where the appearance search
+    finds the target and add it to the mask, so removal covers the whole target. The
+    placement must contain most of the current mask; otherwise the frame is left as is.
+    """
+    completed = {name: list(masks) for name, masks in target_masks.items()}
+    events = []
+    rows_by_target = {}
+    for row in tracking:
+        rows_by_target.setdefault(row.get('target_id', '1'), []).append(row)
+    for name, rows in rows_by_target.items():
+        reference, sizes, missing, lost = None, [], 0, False
+        for row in sorted(rows, key=lambda r: r['frame']):
+            index = row['frame']
+            mask = completed[name][index]
+            reliable = row['mask_pixels'] > 0 and row['stability'] >= .5
+            if len(sizes) < selected_frames:
+                if reliable:
+                    if reference is None:
+                        reference = AppearanceRecovery(frames[index], mask)
+                    sizes.append(row['mask_pixels'])
+                continue
+            if not reliable:
+                missing += 1
+                lost = lost or missing >= 2
+                continue
+            missing = 0
+            if not lost:
+                continue
+            if row['mask_pixels'] >= shrunk * sorted(sizes)[len(sizes)//2]:
+                lost = False
+                continue
+            candidate, score = reference.search(frames[index])
+            if candidate is None:
+                continue
+            current = mask > 0
+            if np.count_nonzero(current & (candidate > 0)) < inside * np.count_nonzero(current):
+                continue
+            union = cv2.bitwise_or(mask, candidate)
+            events.append({'frame': index, 'target_id': name, 'match_score': float(score),
+                           'added_pixels': int(np.count_nonzero(union) - np.count_nonzero(current))})
+            completed[name][index] = union
+    return completed, events
