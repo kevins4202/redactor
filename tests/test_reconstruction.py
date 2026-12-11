@@ -17,7 +17,9 @@ def test_hidden_pixels_never_used_and_outside_unchanged():
         frames.append(frame)
         masks.append(mask)
     model = BackgroundReconstructor(frames, masks)
-    result = model.reconstruct(1, "unaligned")
+    # Known static-camera geometry isolates mask exclusion from feature matching.
+    model.alignment = lambda source,target: np.eye(3)
+    result = model.reconstruct(1)
     assert np.array_equal(result.image, background)
     assert result.observed[masks[1] > 0].all()
     assert np.array_equal(result.image[masks[1] == 0], frames[1][masks[1] == 0])
@@ -28,7 +30,7 @@ def test_permanent_hole_is_not_claimed_observed():
     mask = np.zeros((64, 96), np.uint8)
     mask[20:40, 30:50] = 255
     frame[mask > 0] = 200
-    result = BackgroundReconstructor([frame]*4, [mask]*4).reconstruct(0, "unaligned")
+    result = BackgroundReconstructor([frame]*4, [mask]*4).reconstruct(0)
     assert not result.observed.any()
     assert not result.source_count.any()
     assert np.array_equal(result.image[mask == 0], frame[mask == 0])
@@ -51,8 +53,9 @@ def test_all_selected_objects_are_excluded_from_replacement_sources():
         frames.append(frame)
         unions.append(cv2.bitwise_or(*masks))
     model = BackgroundReconstructor(frames,unions)
+    model.alignment = lambda source,target: np.eye(3)
     for index in range(len(frames)):
-        result = model.reconstruct(index,'unaligned')
+        result = model.reconstruct(index)
         assert np.array_equal(result.image,background)
         assert result.observed[unions[index]>0].all()
 
@@ -76,32 +79,44 @@ def test_validation():
         BackgroundReconstructor([], [])
 
 
-def test_removal_cli_reuses_masks_without_loading_models(tmp_path):
+def test_removal_cli_combines_targets_and_preserves_source(tmp_path,monkeypatch):
     import hashlib
     import json
-    from pathlib import Path
-    import subprocess
     import sys
+    from redactor import sam_backend
     from redactor.video import VideoReader, VideoWriter
+    from scripts import remove_object
 
     source = tmp_path/'source.mp4'
-    masks = tmp_path/'masks'
-    masks.mkdir()
+    truth = {'1':[],'2':[]}
     with VideoWriter(source, tmp_path/'unused.mp4', 3, (96, 64), audio=False) as writer:
         for t in range(3):
             frame = np.full((64, 96, 3), 80, np.uint8)
-            mask = np.zeros((64, 96), np.uint8)
-            mask[20:40, 10+t*25:25+t*25] = 255
-            frame[mask > 0] = (0, 0, 200)
+            for name,x,color in [('1',10+t*20,(0,0,200)),('2',70-t*20,(200,0,0))]:
+                mask = np.zeros((64,96),np.uint8)
+                mask[20:40,x:x+12] = 255
+                frame[mask>0] = color
+                truth[name].append(mask)
             writer.write(frame)
-            cv2.imwrite(str(masks/f'{t:06d}.png'), mask)
+    class Segmenter:
+        device = 'cpu'
+        metadata = {'name':'test segmenter','image_size':512}
+        recovery_events,tracking_log = [],[]
+        def propagate_objects(self,directory,prompts,shape):
+            assert [p.instance_id for p in prompts]==['1','2'] and shape==(64,96)
+            for i in range(3):yield i,{name:(values[i],1.) for name,values in truth.items()}
+        def close(self):pass
+    monkeypatch.setattr(sam_backend,'VideoSegmenter',Segmenter)
+    selections = tmp_path/'targets.json'
+    selections.write_text(json.dumps({'coordinate_space':'pixels','targets':[
+        {'id':'1','box':[10,20,22,40]},{'id':'2','box':[70,20,82,40]}]}))
     before = hashlib.sha256(source.read_bytes()).hexdigest()
     output = tmp_path/'removed.mp4'
-    script = Path(__file__).resolve().parents[1]/'scripts/remove_object.py'
-    subprocess.run([sys.executable, str(script), str(source), '--masks', str(masks), '-o', str(output)], check=True, capture_output=True)
+    monkeypatch.setattr(sys,'argv',['remove_object.py',str(source),'--targets',str(selections),'-o',str(output)])
+    remove_object.main()
     report = json.loads(output.with_suffix('.json').read_text())
     assert report['complete'] and report['frames'] == 3
-    assert report['tracking_model'] is None
+    assert report['target_ids']==['1','2']
     assert report['maximum_source_candidates'] == 8
     assert report['opencv_threads'] >= 1
     parallel = report['opencv_parallelism']
@@ -111,9 +126,13 @@ def test_removal_cli_reuses_masks_without_loading_models(tmp_path):
     with np.load(tmp_path/'removed-assets'/'masks.npz') as saved:
         assert saved['packed'].shape == (3, 64, 12)
         assert int(saved['width']) == 96
+        combined = np.unpackbits(saved['packed'],axis=-1)[:,:,:96]>0
+        assert np.array_equal(combined,np.stack(truth['1'])|np.stack(truth['2'])>0)
+    with np.load(tmp_path/'removed-assets'/'object-masks.npz') as saved:
+        assert saved['target_ids'].tolist()==['1','2']
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
     with VideoReader(output) as reader:
         assert len(list(reader)) == 3
-    collision = subprocess.run([sys.executable, str(script), str(source), '--masks', str(masks), '-o', str(source), '--overwrite'], capture_output=True)
-    assert collision.returncode != 0
+    monkeypatch.setattr(sys,'argv',['remove_object.py',str(source),'--targets',str(selections),'-o',str(source),'--overwrite'])
+    with pytest.raises(ValueError,match='Input and output must differ'):remove_object.main()
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before

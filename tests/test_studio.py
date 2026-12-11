@@ -87,17 +87,23 @@ def test_validation_and_local_request_boundary(client, monkeypatch):
     assert browser.post('/jobs', headers={'Origin': 'https://unrelated.example'}, data={'text': 'dog'}, files={'video': ('v.mp4', b'x')}).status_code == 403
 
 
-def test_legacy_dog_codec_is_converted_for_browser_preview(client, tmp_path):
+def test_unsupported_codec_is_converted_for_browser_preview(client, tmp_path):
+    import cv2
+    import numpy as np
     import hashlib
     import shutil
     import subprocess
     if not shutil.which('ffmpeg'):
         pytest.skip('FFmpeg required')
     browser, storage = client
-    source = Path(__file__).resolve().parents[1] / 'examples/dog.mp4'
+    source = tmp_path/'mpeg4.mp4'
+    writer = cv2.VideoWriter(str(source),cv2.VideoWriter_fourcc(*'mp4v'),5,(96,64))
+    assert writer.isOpened()
+    for value in [40,80,120]:writer.write(np.full((64,96,3),value,np.uint8))
+    writer.release()
     payload = source.read_bytes()
     before = hashlib.sha256(payload).hexdigest()
-    response = browser.post('/preview', files={'video': ('dog.mp4', payload, 'video/mp4')})
+    response = browser.post('/preview', files={'video': ('mpeg4.mp4', payload, 'video/mp4')})
     assert response.status_code == 200 and response.headers['content-type'] == 'video/mp4'
     assert not list(storage.iterdir()), 'Disposable previews must be cleaned after streaming'
     preview = tmp_path / 'preview.mp4'
@@ -107,7 +113,7 @@ def test_legacy_dog_codec_is_converted_for_browser_preview(client, tmp_path):
                             '-of', 'json', str(preview)], capture_output=True, text=True, check=True)
     video = json.loads(probe.stdout)['streams'][0]
     assert video['codec_name'] == 'h264' and video['pix_fmt'] == 'yuv420p'
-    assert int(video['nb_frames']) == 37
+    assert int(video['nb_frames']) == 3
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
 
 
@@ -133,8 +139,8 @@ def test_selection_frame_is_visible_without_browser_video_decoding(client):
     import cv2
     import numpy as np
     browser,storage = client
-    source = Path(__file__).resolve().parents[1]/'examples/dog.mp4'
-    response = browser.post('/selection-frame',files={'video':('dog.mp4',source.read_bytes(),'video/mp4')})
+    source = Path(__file__).resolve().parents[1]/'examples/occlusion.mp4'
+    response = browser.post('/selection-frame',files={'video':('example.mp4',source.read_bytes(),'video/mp4')})
     assert response.status_code==200
     data = response.json()
     image = cv2.imdecode(np.frombuffer(base64.b64decode(data['image'].split(',')[1]),np.uint8),cv2.IMREAD_COLOR)

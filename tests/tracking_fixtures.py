@@ -1,4 +1,4 @@
-"""Deterministic synthetic scenes and a strict DAVIS 2017 reader."""
+"""Deterministic moving targets with exact masks for tracking tests."""
 
 from dataclasses import dataclass
 
@@ -7,7 +7,6 @@ import numpy as np
 
 
 SCENARIOS = ("translation", "scale", "occlusion", "cut")
-SYNTHETIC_VERSION = "person-v1"
 
 
 @dataclass
@@ -15,8 +14,6 @@ class Sequence:
     name: str
     frames: list[np.ndarray]
     masks: list[np.ndarray | None]
-    fps: float = 30.0
-    object_id: int = 1
 
 
 def synthetic_sequence(scenario, count=90, seed=581):
@@ -24,7 +21,6 @@ def synthetic_sequence(scenario, count=90, seed=581):
 
     The texture moves with the object, not with the image coordinates. Ground
     truth is used only to create the initial prompt and to score predictions.
-    This is a new, versioned fixture, not the proposal's missing original script.
     """
     if scenario not in SCENARIOS or count < 2:
         raise ValueError("Choose a supported scenario and at least two frames")

@@ -66,26 +66,22 @@ class BackgroundReconstructor:
             return None
         return matrix
 
-    def reconstruct(self, target, method="aligned", candidates=8):
-        if method not in ("spatial", "unaligned", "aligned"):
-            raise ValueError("Unknown reconstruction method")
+    def reconstruct(self, target):
         frame, mask = self.frames[target], self.masks[target]
         missing = mask > 0
         count = np.zeros(self.shape, np.uint16)
         if not missing.any():
             return Reconstruction(frame.copy(), missing, count, 0)
         filled = cv2.inpaint(frame, mask, 3, cv2.INPAINT_TELEA)
-        if method == "spatial":
-            return Reconstruction(filled, np.zeros(self.shape, bool), count, 0)
         # Spread candidates across the whole shot so a slowly moving target can
         # reveal background outside a short local window. No target frame copy.
-        indices = np.unique(np.linspace(0, len(self.frames)-1, min(candidates, len(self.frames))).round().astype(int))
+        indices = np.unique(np.linspace(0, len(self.frames)-1, min(8, len(self.frames))).round().astype(int))
         indices = [int(i) for i in indices if i != target]
         height, width = self.shape
         ys, xs = np.nonzero(missing)
         observations, accepted = [], 0
         for source in indices:
-            matrix = np.eye(3) if method == "unaligned" else self.alignment(source, target)
+            matrix = self.alignment(source, target)
             if matrix is None:
                 continue
             image = cv2.warpPerspective(self.frames[source], matrix, (width, height), flags=cv2.INTER_LINEAR)

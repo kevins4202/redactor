@@ -61,7 +61,7 @@ class VideoWriter:
         self.ffmpeg = shutil.which("ffmpeg")
         self.audio = audio
         if audio and not self.ffmpeg:
-            raise RuntimeError("FFmpeg is required to preserve audio. Install FFmpeg or use --no-audio.")
+            raise RuntimeError("Install FFmpeg to preserve audio during export.")
         self.output.parent.mkdir(parents=True, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(prefix=".redactor-", dir=self.output.parent)
         self.temporary = Path(self.temp.name) / "frames.mp4"

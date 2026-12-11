@@ -1,4 +1,4 @@
-"""SAM 2.1 Base+ tracking, with Tiny retained for matched evaluation."""
+"""SAM 2.1 Base+ masks, tracking, and occlusion recovery."""
 
 from contextlib import nullcontext
 import hashlib
@@ -15,10 +15,7 @@ from .recovery import AppearanceRecovery
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = {
-    "tiny": ("configs/sam2.1/sam2.1_hiera_t.yaml", "sam2.1_hiera_tiny.pt", "SAM 2.1 Tiny"),
-    "base_plus": ("configs/sam2.1/sam2.1_hiera_b+.yaml", "sam2.1_hiera_base_plus.pt", "SAM 2.1 Base+"),
-}
+SAM_CONFIG = "configs/sam2.1/sam2.1_hiera_b+.yaml"
 SAM_REVISION = "2b90b9f5ceec907a1c18123530e92e794ad901a4"
 
 
@@ -58,9 +55,8 @@ class FrameStore:
 
 
 class VideoSegmenter:
-    def __init__(self, variant="base_plus", image_size=512, mps_half=True, recover=True):
-        config, filename, name = MODELS[variant]
-        checkpoint = ROOT / "models" / filename
+    def __init__(self):
+        checkpoint = ROOT / "models/sam2.1_hiera_base_plus.pt"
         try:
             import torch
             from sam2.build_sam import build_sam2_video_predictor
@@ -71,16 +67,14 @@ class VideoSegmenter:
         if torch.__version__.split("+")[0] != "2.7.1":
             raise RuntimeError("Use the tested model runtime: python -m pip install -r requirements-lock.txt")
         self.torch = torch
-        self.mps_half = mps_half
-        self.recover = recover
         self.recovery_events = []
         self.tracking_log = []
         self.device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
         self.predictor = build_sam2_video_predictor(
-            config, str(checkpoint), device=self.device,
+            SAM_CONFIG, str(checkpoint), device=self.device,
             apply_postprocessing=False,
             hydra_overrides_extra=[
-                f"++model.image_size={image_size}",
+                "++model.image_size=512",
                 "++model.sam_mask_decoder_extra_args.dynamic_multimask_via_stability=true",
                 "++model.sam_mask_decoder_extra_args.dynamic_multimask_stability_delta=0.05",
                 "++model.sam_mask_decoder_extra_args.dynamic_multimask_stability_thresh=0.98",
@@ -90,15 +84,15 @@ class VideoSegmenter:
         self.predictor.add_all_frames_to_correct_as_cond = True
         with checkpoint.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-        self.metadata = {"name": name, "config": config,
+        self.metadata = {"name": "SAM 2.1 Base+", "config": SAM_CONFIG,
                          "checkpoint_sha256": checksum, "source_revision": SAM_REVISION,
-                         "recovery": "appearance search after two missing/unreliable masks" if recover else None,
-                         "device": self.device, "image_size": image_size, "precision": "float16" if self.device == "mps" and mps_half else "bfloat16" if self.device == "cuda" else "float32", "torch": torch.__version__}
+                         "recovery": "appearance search after two missing/unreliable masks",
+                         "device": self.device, "image_size": 512, "precision": "float16" if self.device == "mps" else "bfloat16" if self.device == "cuda" else "float32", "torch": torch.__version__}
 
     def context(self):
         if self.device == "cuda":
             return self.torch.autocast("cuda", dtype=self.torch.bfloat16)
-        if self.device == "mps" and self.mps_half:
+        if self.device == "mps":
             return self.torch.autocast("mps", dtype=self.torch.float16)
         return nullcontext()
 
@@ -125,15 +119,6 @@ class VideoSegmenter:
             finally:
                 if state is not None:
                     self.predictor.reset_state(state)
-
-    def propagate(self, frame_dir, prompts, shape, cancelled=None):
-        """Single-target compatibility for existing benchmarks and callers."""
-        names = list(dict.fromkeys(prompt.instance_id for prompt in prompts))
-        if len(names) != 1:
-            raise ValueError('Use propagate_objects for multiple target IDs')
-        for index, outputs in self.propagate_objects(frame_dir,prompts,shape,cancelled):
-            mask, stability = outputs[names[0]]
-            yield index,mask,stability
 
     def propagate_objects(self, frame_dir, prompts, shape, cancelled=None):
         """Keep independent IDs and recovery state; yield every frame once."""
@@ -187,29 +172,28 @@ class VideoSegmenter:
                 check_cancelled(cancelled)
                 outputs = {name:self._mask(ids,logits,numeric) for name,numeric in object_ids.items()}
                 candidates = {}
-                if self.recover:
-                    frame = cv2.imread(str(images.paths[index]))
-                    if frame is None:
-                        raise RuntimeError('Could not read a recovery frame')
-                    for name,(mask,stability) in outputs.items():
-                        reliable = bool(mask.any()) and stability>=.5
-                        if reliable and (name not in references or index in prompt_frames[name]):
-                            references[name] = AppearanceRecovery(frame,mask)
-                        missing[name] = 0 if reliable else missing[name]+1
-                        if missing[name]>=2 and name in references and index not in prompt_frames[name]:
-                            candidate,score = references[name].search(frame)
-                            if candidate is not None:
-                                # Do not reacquire another reliably tracked target.
-                                occupied = any(other!=name and st>=.5 and np.count_nonzero((candidate>0)&(m>0))>
-                                               .5*np.count_nonzero(candidate) for other,(m,st) in outputs.items())
-                                if not occupied:
-                                    candidates[name] = (candidate,score)
-                    ambiguous = set()
-                    for name,(candidate,_) in candidates.items():
-                        for other,(competing,_) in candidates.items():
-                            if other!=name and np.count_nonzero((candidate>0)&(competing>0))>.5*min(np.count_nonzero(candidate),np.count_nonzero(competing)):
-                                ambiguous.update([name,other])
-                    candidates = {name:value for name,value in candidates.items() if name not in ambiguous}
+                frame = cv2.imread(str(images.paths[index]))
+                if frame is None:
+                    raise RuntimeError('Could not read a recovery frame')
+                for name,(mask,stability) in outputs.items():
+                    reliable = bool(mask.any()) and stability>=.5
+                    if reliable and (name not in references or index in prompt_frames[name]):
+                        references[name] = AppearanceRecovery(frame,mask)
+                    missing[name] = 0 if reliable else missing[name]+1
+                    if missing[name]>=2 and name in references and index not in prompt_frames[name]:
+                        candidate,score = references[name].search(frame)
+                        if candidate is not None:
+                            # Do not reacquire another reliably tracked target.
+                            occupied = any(other!=name and st>=.5 and np.count_nonzero((candidate>0)&(m>0))>
+                                           .5*np.count_nonzero(candidate) for other,(m,st) in outputs.items())
+                            if not occupied:
+                                candidates[name] = (candidate,score)
+                ambiguous = set()
+                for name,(candidate,_) in candidates.items():
+                    for other,(competing,_) in candidates.items():
+                        if other!=name and np.count_nonzero((candidate>0)&(competing>0))>.5*min(np.count_nonzero(candidate),np.count_nonzero(competing)):
+                            ambiguous.update([name,other])
+                candidates = {name:value for name,value in candidates.items() if name not in ambiguous}
                 recovered = set()
                 if candidates:
                     iterator.close()

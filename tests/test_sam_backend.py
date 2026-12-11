@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -34,6 +33,11 @@ def frames_to_disk(frames, directory):
         assert cv2.imwrite(str(directory / f'{index:06d}.jpg'), frame, [cv2.IMWRITE_JPEG_QUALITY, 100])
 
 
+def track_single(model,directory,prompts,shape):
+    return [(i,*outputs[prompts[0].instance_id])
+            for i,outputs in model.propagate_objects(directory,prompts,shape)]
+
+
 @pytest.mark.model
 @pytest.mark.skipif(os.environ.get("REDACTOR_MODEL_TESTS") != "1", reason="Requires the installed model source")
 def test_lazy_frames_match_official_preprocessing(tmp_path):
@@ -54,7 +58,7 @@ def test_actual_model_tracks_translation_in_both_directions(model, tmp_path):
     frames = sequence.frames[:8]
     frames_to_disk(frames, tmp_path)
     prompt = TargetPrompt('one', 4, box=mask_box(sequence.masks[4]))
-    results = list(model.propagate(tmp_path, [prompt], frames[0].shape[:2]))
+    results = track_single(model,tmp_path,[prompt],frames[0].shape[:2])
     assert sorted(index for index, _, _ in results) == list(range(8))
     assert len(results) == 8
     for index, mask, _ in results:
@@ -66,7 +70,7 @@ def test_actual_model_handles_scale_with_later_correction(model, tmp_path):
     sequence = synthetic_sequence('scale', count=24)
     frames_to_disk(sequence.frames, tmp_path)
     prompts = [TargetPrompt('one', index, box=mask_box(sequence.masks[index])) for index in [0, 16]]
-    results = list(model.propagate(tmp_path, prompts, sequence.frames[0].shape[:2]))
+    results = track_single(model,tmp_path,prompts,sequence.frames[0].shape[:2])
     assert len(results) == len(sequence.frames)
     for index, mask, _ in results:
         assert frame_metrics(mask, sequence.masks[index])['iou'] > 0.65
@@ -77,7 +81,7 @@ def test_actual_model_recovers_after_pillar(model, tmp_path):
     sequence = synthetic_sequence('occlusion')
     frames_to_disk(sequence.frames, tmp_path)
     prompt = TargetPrompt('one', 0, box=mask_box(sequence.masks[0]))
-    results = list(model.propagate(tmp_path, [prompt], sequence.frames[0].shape[:2]))
+    results = track_single(model,tmp_path,[prompt],sequence.frames[0].shape[:2])
     assert sorted(i for i, _, _ in results) == list(range(len(sequence.frames)))
     # Native SAM re-acquisition is also valid; require the end result, not a hook call.
     after = [(i, mask) for i, mask, _ in results if i > 48]

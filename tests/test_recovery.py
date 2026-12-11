@@ -61,7 +61,6 @@ def test_restart_keeps_correction_and_yields_each_frame_once(tmp_path, confirm):
             state['corrected'] = True
     model = object.__new__(VideoSegmenter)
     model.predictor = Predictor()
-    model.recover = True
     model.recovery_events, model.tracking_log = [], []
     images = SimpleNamespace(paths=[tmp_path/f'{i}.png' for i in range(len(frames))])
     state = {}
