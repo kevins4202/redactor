@@ -32,3 +32,24 @@ def test_review_groups_warnings_and_keeps_the_target_ids():
     assert intervals[0]['targets']==['blue'] and intervals[0]['seconds']==.2
     assert 'Target mask missing' in intervals[0]['reasons']
     assert any('background' in reason for reason in intervals[0]['reasons'])
+
+
+def size_track(after_loss):
+    sizes = [1000]*12 + [0]*4 + after_loss
+    return [{'frame':i,'target_id':'a','mask_pixels':size,'stability':1. if size else 0.,
+             'state':'tracking' if size else 'missing','box':[0,0,10,10]} for i,size in enumerate(sizes)]
+
+
+def test_size_check_flags_a_re_detected_mask_that_levels_off_too_small():
+    from redactor.review import partial_after_loss
+    # Grows out of the occluder, then stays at 80% of the selected size.
+    flagged = partial_after_loss(size_track([300, 600, 800, 800, 800, 800, 800, 800]))
+    assert sorted(flagged) == [22, 23]  # after five near-constant frames (18-22)
+    # Comes back to full size: no warning, even while it was still growing.
+    assert not partial_after_loss(size_track([300, 600, 800, 950, 1000, 1000, 1000, 1000]))
+    # Gradual shrinking without any loss is a scale change, not a partial mask.
+    shrinking = [{'frame':i,'target_id':'a','mask_pixels':1000-20*i,'stability':1.,'state':'tracking',
+                  'box':[0,0,10,10]} for i in range(40)]
+    assert not partial_after_loss(shrinking)
+    reasons = review_intervals(size_track([800]*8), [], 30, size_check=True)[-1]['reasons']
+    assert 'Re-detected mask smaller than the selected object' in reasons

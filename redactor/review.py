@@ -3,8 +3,53 @@ from collections import defaultdict
 import math
 
 
-def review_intervals(tracking, reconstruction, fps):
+SELECTED_FRAMES = 10   # reliable frames that define the selected object's size
+SHRUNK = .9            # re-detected mask below this share of that size is suspect
+PLATEAU = 5            # frames of near-constant area: no longer emerging from an occluder
+
+
+def partial_after_loss(tracking):
+    """Frames where a re-detected target's mask stays clearly smaller than when selected.
+
+    A target that comes back from behind an occluder grows until it is fully visible.
+    If its mask instead levels off well below the selected size, part of the target
+    is probably uncovered even though the tracker reports a stable mask.
+    """
+    frames = defaultdict(set)
+    rows_by_target = defaultdict(list)
+    for row in tracking:
+        rows_by_target[row.get('target_id','1')].append(row)
+    for name,rows in rows_by_target.items():
+        sizes,missing,lost,recent = [],0,False,[]
+        for row in sorted(rows,key=lambda r:r['frame']):
+            reliable = row['mask_pixels']>0 and row['stability']>=.5
+            if len(sizes)<SELECTED_FRAMES:
+                if reliable:
+                    sizes.append(row['mask_pixels'])
+                continue
+            reference = sorted(sizes)[len(sizes)//2]
+            if not reliable:
+                missing += 1
+                lost = lost or missing>=2
+                recent = []
+                continue
+            missing = 0
+            recent = (recent+[row['mask_pixels']])[-PLATEAU:]
+            if not lost:
+                continue
+            if row['mask_pixels']>=SHRUNK*reference:
+                lost = False
+            elif len(recent)==PLATEAU and max(recent)<=1.05*min(recent):
+                frames[row['frame']].add(name)
+    return frames
+
+
+def review_intervals(tracking, reconstruction, fps, size_check=True):
     flagged = defaultdict(lambda: {'reasons':set(),'targets':set()})
+    if size_check:
+        for frame,targets in partial_after_loss(tracking).items():
+            flagged[frame]['reasons'].add('Re-detected mask smaller than the selected object')
+            flagged[frame]['targets'].update(targets)
     previous = {}
     for row in sorted(tracking,key=lambda r:(r['frame'],r.get('target_id','1'))):
         frame,name = row['frame'],row.get('target_id','1')

@@ -35,7 +35,10 @@ class AppearanceRecovery:
         image = cv2.resize(frame, None, fx=factor, fy=factor) if factor < 1 else frame
         ih, iw = image.shape[:2]
         th, tw = self.template.shape[:2]
-        scale_estimate = np.sqrt(max(1, self.area) / self.initial_area)
+        # A target sliding behind an occluder shrinks its visible area without changing
+        # scale; keep the estimate inside the searched range so it never yields a tiny
+        # template that matches almost anywhere.
+        scale_estimate = float(np.clip(np.sqrt(max(1, self.area) / self.initial_area), .4, 1.45))
         candidates = []
         best = None
         for scale in sorted(set([*np.linspace(.4, 1.45, 15), float(scale_estimate), 1.])):
