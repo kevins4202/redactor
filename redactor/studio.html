@@ -91,7 +91,7 @@ const original=$('original'),result=$('result'),download=$('download'),example=$
 const canvas=$('selection'),ctx=canvas.getContext('2d'),preview=$('mask-preview');
 const colors=['#37b95f','#eb872d','#a555dc','#1ebedc','#d25a64'];
 let originalUrl,videoController,frameController,maskController,baseImage,maskImage,boxes=[],approved=null;
-let selectionVersion=0,videoVersion=0,previewAttempted=false,busy=false,drag=null,nextId=1,boxesFromText=false;
+let selectionVersion=0,videoVersion=0,previewAttempted=false,busy=false,drag=null,boxesFromText=false;
 function message(value,error=false){status.textContent=value;status.classList.toggle('error',error)}
 function controls(){
  form.classList.toggle('busy',busy);
@@ -107,12 +107,12 @@ function targetButtons(){
  boxes.forEach((box,i)=>{
   const b=document.createElement('button');b.type='button';b.textContent='Object '+box.id+' ×';b.style.borderBottom='3px solid '+colors[i%colors.length];
   b.setAttribute('aria-label','Remove selection '+box.id);
-  b.onclick=()=>{boxes=boxes.filter(x=>x!==box);boxesFromText=false;invalidate();targetButtons()};$('targets').append(b);
+  b.onclick=()=>{boxes=boxes.filter(x=>x!==box).map((item,index)=>({...item,id:String(index+1)}));boxesFromText=false;invalidate();targetButtons()};$('targets').append(b);
  });controls();
 }
 function paint(){
  ctx.clearRect(0,0,canvas.width,canvas.height);if(maskImage||baseImage)ctx.drawImage(maskImage||baseImage,0,0,canvas.width,canvas.height);
- [...boxes,...(drag?[{id:nextId,box:[drag.x,drag.y,drag.ex,drag.ey]}]:[])].forEach((item,i)=>{
+ [...boxes,...(drag?[{id:boxes.length+1,box:[drag.x,drag.y,drag.ex,drag.ey]}]:[])].forEach((item,i)=>{
   const [a,b,c,d]=item.box;const x=Math.min(a,c)*canvas.width,y=Math.min(b,d)*canvas.height,w=Math.abs(c-a)*canvas.width,h=Math.abs(d-b)*canvas.height;
   ctx.strokeStyle=colors[i%colors.length];ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);ctx.fillStyle=colors[i%colors.length];ctx.fillRect(x,Math.max(0,y-21),64,21);
   ctx.fillStyle='white';ctx.font='13px system-ui';ctx.fillText('Object '+item.id,x+4,Math.max(15,y-6));
@@ -124,7 +124,7 @@ canvas.onpointermove=e=>{if(!drag)return;[drag.ex,drag.ey]=point(e);paint()};
 canvas.onpointerup=e=>{
  if(!drag)return;const [ex,ey]=point(e),d=drag;drag=null;
  const box=[Math.min(d.x,ex),Math.min(d.y,ey),Math.max(d.x,ex),Math.max(d.y,ey)];
- if((box[2]-box[0])*canvas.width>=4&&(box[3]-box[1])*canvas.height>=4){boxes.push({id:String(nextId++),box});boxesFromText=false;invalidate();targetButtons()}else paint();
+ if((box[2]-box[0])*canvas.width>=4&&(box[3]-box[1])*canvas.height>=4){boxes.push({id:String(boxes.length+1),box});boxesFromText=false;invalidate();targetButtons()}else paint();
 };
 canvas.onpointercancel=()=>{drag=null;paint()};
 async function loadFrame(selected,version){
@@ -137,7 +137,7 @@ async function loadFrame(selected,version){
  }catch(error){if(version===videoVersion&&error.name!=='AbortError')message(error.message,true)}
 }
 file.addEventListener('change',()=>{
- videoController?.abort();frameController?.abort();maskController?.abort();selectionVersion++;videoVersion++;previewAttempted=false;boxes=[];approved=null;maskImage=baseImage=null;nextId=1;boxesFromText=false;drag=null;
+ videoController?.abort();frameController?.abort();maskController?.abort();selectionVersion++;videoVersion++;previewAttempted=false;boxes=[];approved=null;maskImage=baseImage=null;boxesFromText=false;drag=null;
  clearResult();targetButtons();$('selection-area').hidden=true;if(originalUrl)URL.revokeObjectURL(originalUrl);
  const selected=file.files[0];original.hidden=!selected;$('original-empty').hidden=!!selected;$('original-empty').textContent='';
  if(selected){originalUrl=URL.createObjectURL(selected);original.src=originalUrl;original.load();loadFrame(selected,videoVersion)}message('');controls();
@@ -167,7 +167,7 @@ preview.onclick=async()=>{
   const response=await json(await fetch('/selection-preview',{method:'POST',body:data,signal:maskController.signal}));if(version!==selectionVersion)return;
   const image=new Image(),clean=new Image();image.src=response.image;clean.src=response.frame;await Promise.all([image.decode(),clean.decode()]);if(version!==selectionVersion)return;
   canvas.width=response.width;canvas.height=response.height;maskImage=image;baseImage=clean;
-  boxes=response.selection.targets;boxesFromText=usedText;nextId=Math.max(...boxes.map(x=>Number(x.id)))+1;approved=response.selection;$('selection-area').hidden=false;paint();targetButtons();
+  boxes=response.selection.targets;boxesFromText=usedText;approved=response.selection;$('selection-area').hidden=false;paint();targetButtons();
   message('');
  }catch(error){if(error.name!=='AbortError')message(error.message,true)}finally{busy=false;controls()}
 };
