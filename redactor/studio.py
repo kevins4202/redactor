@@ -146,7 +146,7 @@ def create_app(storage=None, example_video=None):
 
     @app.get('/example')
     def example():
-        return FileResponse(example_video or ROOT / 'examples/occlusion.mp4', media_type='video/mp4', headers={'Cache-Control': 'no-store'})
+        return FileResponse(example_video or ROOT / 'examples/dog.mp4', media_type='video/mp4', headers={'Cache-Control': 'no-store'})
 
     @app.post('/preview')
     async def preview(video: UploadFile = File(...)):

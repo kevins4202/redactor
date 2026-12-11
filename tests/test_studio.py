@@ -29,7 +29,7 @@ Path(a.o).with_suffix('.json').write_text(json.dumps({'text':a.text,'targets':js
 print('reconstructed 2 / 3', flush=True)
 ''')
     (tmp_path / 'examples').mkdir()
-    (tmp_path / 'examples/occlusion.mp4').write_bytes(b'example video')
+    (tmp_path / 'examples/dog.mp4').write_bytes(b'example video')
     monkeypatch.setattr(studio, 'ROOT', tmp_path)
     with TestClient(studio.create_app(tmp_path / 'storage')) as browser:
         yield browser, tmp_path / 'storage'
@@ -139,7 +139,7 @@ def test_selection_frame_is_visible_without_browser_video_decoding(client):
     import cv2
     import numpy as np
     browser,storage = client
-    source = Path(__file__).resolve().parents[1]/'examples/occlusion.mp4'
+    source = Path(__file__).resolve().parents[1]/'examples/dog.mp4'
     response = browser.post('/selection-frame',files={'video':('example.mp4',source.read_bytes(),'video/mp4')})
     assert response.status_code==200
     data = response.json()

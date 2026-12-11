@@ -27,7 +27,7 @@ Open http://127.0.0.1:8766. Upload a video, draw boxes or enter a description,
 preview the masks, then remove the objects. Videos and flagged frames appear on
 the right. Clicking a flagged frame seeks both videos to that moment.
 
-The bundled example is a staged dog occlusion clip. Uploads and outputs are saved
+The example button loads the original dog video. Uploads and outputs are saved
 in `output/studio/`. Models and the Python environment stay in `models/` and
 `.venv/`; these runtime folders are ignored by Git.
 
@@ -63,8 +63,8 @@ background can leave artifacts. Review flags can miss tracking errors.
 ## Tests
 
 ```sh
-python -m pytest -q
-REDACTOR_MODEL_TESTS=1 python -m pytest -q tests/test_sam_backend.py
+python -m pytest -p no:capture -q
+REDACTOR_MODEL_TESTS=1 python -m pytest -p no:capture -q tests/test_sam_backend.py
 ```
 
 The first command covers selection, reconstruction, recovery and the GUI server.
