@@ -1,0 +1,880 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "frames": 90,
+  "reappears": 49,
+  "protocol": "same Base+, 512 internal pixels, initial tight box, identical frames; no later labels supplied",
+  "runs": [
+    {
+      "recovery": false,
+      "model": {
+        "name": "SAM 2.1 Base+",
+        "config": "configs/sam2.1/sam2.1_hiera_b+.yaml",
+        "checkpoint_sha256": "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
+        "source_revision": "2b90b9f5ceec907a1c18123530e92e794ad901a4",
+        "recovery": null,
+        "device": "cuda",
+        "image_size": 512,
+        "precision": "bfloat16",
+        "torch": "2.7.1+cu128"
+      },
+      "seconds": 15.259584399998857,
+      "mean_iou": 0.45319403207742887,
+      "mean_uncovered": 0.5,
+      "post_occlusion_iou": 0.0,
+      "post_occlusion_uncovered": 1.0,
+      "recovery_events": [],
+      "per_frame": [
+        {
+          "frame": 0,
+          "iou": 0.8881027253668763,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 1,
+          "iou": 0.9411764705882353,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 2,
+          "iou": 0.9456218627997769,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 3,
+          "iou": 0.9511373209772536,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 4,
+          "iou": 0.9527957291373982,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 5,
+          "iou": 0.9364991717283269,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 6,
+          "iou": 0.9181349959338574,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 7,
+          "iou": 0.9016480595427964,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 8,
+          "iou": 0.8802597402597403,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 9,
+          "iou": 0.8685831622176592,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 10,
+          "iou": 0.9581447963800905,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 11,
+          "iou": 0.958981612446959,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 12,
+          "iou": 0.9598302687411598,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 13,
+          "iou": 0.9592529711375212,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 14,
+          "iou": 0.9625425652667423,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 15,
+          "iou": 0.9627946606077818,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 16,
+          "iou": 0.970520892959359,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 17,
+          "iou": 0.9493847874720358,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 18,
+          "iou": 0.956447963800905,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 19,
+          "iou": 0.962210134554824,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 20,
+          "iou": 0.9618409554325663,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 21,
+          "iou": 0.9491822429906542,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 22,
+          "iou": 0.9582071471835252,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 23,
+          "iou": 0.9552009818962872,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 24,
+          "iou": 0.9652258693532662,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 25,
+          "iou": 0.9640546369518332,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 26,
+          "iou": 0.9665239392759829,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 27,
+          "iou": 0.9628318584070796,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 28,
+          "iou": 0.9534883720930233,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 29,
+          "iou": 0.9611143354614046,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 30,
+          "iou": 0.9570259208731241,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 31,
+          "iou": 0.9568627450980393,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 32,
+          "iou": 0.9586349534643226,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 33,
+          "iou": 0.9428934010152284,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 34,
+          "iou": 0.8805704099821747,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 35,
+          "iou": 0.8372093023255814,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 36,
+          "iou": 0.8188976377952756,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 37,
+          "iou": 0.8308823529411765,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 38,
+          "iou": 0.7954545454545454,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 39,
+          "iou": 0.5217391304347826,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 40,
+          "iou": 0.28,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 49,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 50,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 51,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 52,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 53,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 54,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 55,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 56,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 57,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 58,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 59,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 60,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 61,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 62,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 63,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 64,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 65,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 66,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 67,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 68,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 69,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 70,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 71,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 72,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 73,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 74,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 75,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 76,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 77,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 78,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 79,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 80,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 81,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 82,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 83,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 84,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 85,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 86,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 87,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 88,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 89,
+          "iou": 0.0,
+          "uncovered": 1.0
+        }
+      ]
+    },
+    {
+      "recovery": true,
+      "model": {
+        "name": "SAM 2.1 Base+",
+        "config": "configs/sam2.1/sam2.1_hiera_b+.yaml",
+        "checkpoint_sha256": "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
+        "source_revision": "2b90b9f5ceec907a1c18123530e92e794ad901a4",
+        "recovery": "appearance search after two missing/unreliable masks",
+        "device": "cuda",
+        "image_size": 512,
+        "precision": "bfloat16",
+        "torch": "2.7.1+cu128"
+      },
+      "seconds": 26.583312400000068,
+      "mean_iou": 0.7225167438223523,
+      "mean_uncovered": 0.2105770457785493,
+      "post_occlusion_iou": 0.5386454234898466,
+      "post_occlusion_uncovered": 0.4211540915570986,
+      "recovery_events": [
+        {
+          "frame": 63,
+          "target_id": "target",
+          "reverse": false,
+          "match_score": 0.9016759693622589
+        }
+      ],
+      "per_frame": [
+        {
+          "frame": 0,
+          "iou": 0.8881027253668763,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 1,
+          "iou": 0.9411764705882353,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 2,
+          "iou": 0.9456218627997769,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 3,
+          "iou": 0.9511373209772536,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 4,
+          "iou": 0.9527957291373982,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 5,
+          "iou": 0.9364991717283269,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 6,
+          "iou": 0.9181349959338574,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 7,
+          "iou": 0.9016480595427964,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 8,
+          "iou": 0.8802597402597403,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 9,
+          "iou": 0.8685831622176592,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 10,
+          "iou": 0.9581447963800905,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 11,
+          "iou": 0.958981612446959,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 12,
+          "iou": 0.9598302687411598,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 13,
+          "iou": 0.9592529711375212,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 14,
+          "iou": 0.9625425652667423,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 15,
+          "iou": 0.9627946606077818,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 16,
+          "iou": 0.970520892959359,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 17,
+          "iou": 0.9493847874720358,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 18,
+          "iou": 0.956447963800905,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 19,
+          "iou": 0.962210134554824,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 20,
+          "iou": 0.9618409554325663,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 21,
+          "iou": 0.9491822429906542,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 22,
+          "iou": 0.9582071471835252,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 23,
+          "iou": 0.9552009818962872,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 24,
+          "iou": 0.9652258693532662,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 25,
+          "iou": 0.9640546369518332,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 26,
+          "iou": 0.9665239392759829,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 27,
+          "iou": 0.9628318584070796,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 28,
+          "iou": 0.9534883720930233,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 29,
+          "iou": 0.9611143354614046,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 30,
+          "iou": 0.9570259208731241,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 31,
+          "iou": 0.9568627450980393,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 32,
+          "iou": 0.9586349534643226,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 33,
+          "iou": 0.9428934010152284,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 34,
+          "iou": 0.8805704099821747,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 35,
+          "iou": 0.8372093023255814,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 36,
+          "iou": 0.8188976377952756,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 37,
+          "iou": 0.8308823529411765,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 38,
+          "iou": 0.7954545454545454,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 39,
+          "iou": 0.5217391304347826,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 40,
+          "iou": 0.28,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 49,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 50,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 51,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 52,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 53,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 54,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 55,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 56,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 57,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 58,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 59,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 60,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 61,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 62,
+          "iou": 0.0,
+          "uncovered": 1.0
+        },
+        {
+          "frame": 63,
+          "iou": 0.6104775481111903,
+          "uncovered": 0.14442493415276558
+        },
+        {
+          "frame": 64,
+          "iou": 0.759392789373814,
+          "uncovered": 0.1260096930533118
+        },
+        {
+          "frame": 65,
+          "iou": 0.7649135192375573,
+          "uncovered": 0.1786492374727669
+        },
+        {
+          "frame": 66,
+          "iou": 0.7785714285714286,
+          "uncovered": 0.1659959758551308
+        },
+        {
+          "frame": 67,
+          "iou": 0.7631905648665426,
+          "uncovered": 0.16435707379954884
+        },
+        {
+          "frame": 68,
+          "iou": 0.7686413203654583,
+          "uncovered": 0.14126738794435859
+        },
+        {
+          "frame": 69,
+          "iou": 0.7769784172661871,
+          "uncovered": 0.13938657758882478
+        },
+        {
+          "frame": 70,
+          "iou": 0.7840068298235628,
+          "uncovered": 0.14008941877794337
+        },
+        {
+          "frame": 71,
+          "iou": 0.7856334841628959,
+          "uncovered": 0.14306828258941767
+        },
+        {
+          "frame": 72,
+          "iou": 0.799081515499426,
+          "uncovered": 0.15183553597650515
+        },
+        {
+          "frame": 73,
+          "iou": 0.8101557991921523,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 74,
+          "iou": 0.8031990859754355,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 75,
+          "iou": 0.8095510437517872,
+          "uncovered": 0.13149398297622542
+        },
+        {
+          "frame": 76,
+          "iou": 0.8068571428571428,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 77,
+          "iou": 0.8134670487106017,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 78,
+          "iou": 0.8176064441887226,
+          "uncovered": 0.14998532433225711
+        },
+        {
+          "frame": 79,
+          "iou": 0.8162564396107613,
+          "uncovered": 0.151746404461403
+        },
+        {
+          "frame": 80,
+          "iou": 0.8148997134670487,
+          "uncovered": 0.151746404461403
+        },
+        {
+          "frame": 81,
+          "iou": 0.8173738532110092,
+          "uncovered": 0.151746404461403
+        },
+        {
+          "frame": 82,
+          "iou": 0.9482319660537483,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 83,
+          "iou": 0.9506942476622272,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 84,
+          "iou": 0.8108571428571428,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 85,
+          "iou": 0.8142326378965419,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 86,
+          "iou": 0.8134285714285714,
+          "uncovered": 0.1479307308482536
+        },
+        {
+          "frame": 87,
+          "iou": 0.9472198701665255,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 88,
+          "iou": 0.9511713237369461,
+          "uncovered": 0.0
+        },
+        {
+          "frame": 89,
+          "iou": 0.9483726150392817,
+          "uncovered": 0.0
+        }
+      ]
+    }
+  ],
+  "complete": true
+}
